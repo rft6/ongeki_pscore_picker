@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<!-- レート対象曲ページの構造を再現したテスト用HTML（曲名・スコアは架空） -->
+<html>
+<body>
+	<div class="m_15"><img src="https://ongeki-net.com/ongeki-mobile/img/title_playerdata.png" class="title"/></div>
+	<div class="basic_btn">プレイヤー情報（枠外のため無視される）</div>
+
+	<div class="m_15">
+		<img src="https://ongeki-net.com/ongeki-mobile/img/title_ratingmusic_bestnew.png" class="title"/>
+	</div>
+	<div class="basic_btn master_score_back m_10 p_5 t_l">
+		<form action="https://ongeki-net.com/ongeki-mobile/record/musicDetail/" method="get" accept-charset="utf-8">
+			<div>
+				<div class="score_level_base f_r">
+					<img src="https://ongeki-net.com/ongeki-mobile/img/music_level_label.png" />
+					<div class="score_level t_c">14+</div>
+				</div>
+				<img src="https://ongeki-net.com/ongeki-mobile/img/diff_master.png">
+				<div class="music_label p_5 break">Test &amp; Song&#039;s 1</div>
+			</div>
+			<input type="hidden" name="idx" value="idx_new_1" />
+			<div class="rating_target_score_block">
+				<div class="w_300 f_r">
+					<table class="score_table master_score_table t_r clearfix">
+						<tr>
+							<td class="score_label master_score_label t_c black w_160">TECHNICAL HIGH SCORE</td>
+							<td class="score_value master_score_value t_r"><div class="f_14 l_h_12">1,007,846</div></td>
+						</tr>
+					</table>
+				</div>
+			</div>
+		</form>
+	</div>
+	<div class="basic_btn lunatic_score_back m_10 p_5 t_l">
+		<form action="https://ongeki-net.com/ongeki-mobile/record/musicDetail/" method="get" accept-charset="utf-8">
+			<div>
+				<div class="score_level_base f_r">
+					<div class="score_level t_c">13</div>
+				</div>
+				<img src="https://ongeki-net.com/ongeki-mobile/img/diff_lunatic.png">
+				<div class="music_label p_5 break">テスト曲2</div>
+			</div>
+			<input type="hidden" name="idx" value="idx_new_2" />
+			<table class="score_table lunatic_score_table t_r clearfix">
+				<tr>
+					<td class="score_label lunatic_score_label t_c black w_160">TECHNICAL HIGH SCORE</td>
+					<td class="score_value lunatic_score_value t_r "><div class="f_14 l_h_12">998,000</div></td>
+				</tr>
+			</table>
+		</form>
+	</div>
+
+	<div class="m_15">
+		<img src="https://ongeki-net.com/ongeki-mobile/img/title_ratingmusic_new_platinum.png" class="title"/>
+	</div>
+	<div class="basic_btn expert_score_back m_10 p_5 t_l">
+		<form action="https://ongeki-net.com/ongeki-mobile/record/musicDetail/" method="get" accept-charset="utf-8">
+			<div>
+				<div class="score_level_base f_r">
+					<div class="score_level t_c">13</div>
+				</div>
+				<img src="https://ongeki-net.com/ongeki-mobile/img/diff_expert.png">
+				<div class="music_label p_5 break">テスト曲3</div>
+			</div>
+			<input type="hidden" name="idx" value="idx_platinum_1" />
+			<table class="score_table expert_score_table t_r clearfix">
+				<tr>
+					<td class="score_label expert_score_label t_c black w_160">PLATINUM HIGH SCORE</td>
+					<td class="score_value expert_score_value rating_target_platinum_score_block w_170">
+						<div class="platinum_high_score_star_block">
+							<div class="platinum_score_star_r_block_s"></div>
+							<div class="f_b black m_r_10">5</div>
+						</div>
+						<div class="platinum_score_text_block">2,978 / 3,038</div>
+					</td>
+				</tr>
+			</table>
+		</form>
+	</div>
+
+	<div class="m_15">
+		<img src="https://ongeki-net.com/ongeki-mobile/img/title_ratingmusic_new_next_best.png" class="title"/>
+	</div>
+	<div class="basic_btn master_score_back m_10 p_5 t_l">
+		<form action="https://ongeki-net.com/ongeki-mobile/record/musicDetail/" method="get" accept-charset="utf-8">
+			<div>
+				<div class="score_level_base f_r">
+					<div class="score_level t_c">15</div>
+				</div>
+				<img src="https://ongeki-net.com/ongeki-mobile/img/diff_master.png">
+				<div class="music_label p_5 break">テスト曲4</div>
+			</div>
+			<input type="hidden" name="idx" value="idx_next_best_1" />
+			<table class="score_table master_score_table t_r clearfix">
+				<tr>
+					<td class="score_label master_score_label t_c black w_160">TECHNICAL HIGH SCORE</td>
+					<td class="score_value master_score_value t_r "><div class="f_14 l_h_12">1,010,000</div></td>
+				</tr>
+			</table>
+		</form>
+	</div>
+</body>
+</html>

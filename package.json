@@ -1,0 +1,10 @@
+{
+  "name": "ongeki-pscore-picker",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "jsdom": "^31.1.0"
+  }
+}
