@@ -739,7 +739,7 @@
     panel.appendChild(closeButton);
 
     panel.appendChild(create('div', 'プラチナスコア枠 候補曲', 'font-size:16px;font-weight:bold;margin-bottom:6px;'));
-    panel.appendChild(create('div', `枠の下限レート: ${lowerRate.toFixed(3)}（これを超えると枠の合計値が増えます）`));
+    panel.appendChild(create('div', `枠の下限レート: ${lowerRate.toFixed(3)}`));
     notes.forEach((note) => panel.appendChild(create('div', `※ ${note}`, 'color:#a00;')));
 
     if (candidates.length === 0) {
@@ -776,7 +776,6 @@
       table.appendChild(row);
     });
     panel.appendChild(table);
-    panel.appendChild(create('div', '譜面定数の「?」は推測値（取りうる値の中で最も低い値）です。', 'margin-top:6px;color:#555;'));
 
     document.body.appendChild(panel);
   }
