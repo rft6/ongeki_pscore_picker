@@ -29,6 +29,7 @@ const {
   calcPlatinumTarget,
   pickCandidates,
   showCandidates,
+  findSkippableDifficulties,
   showProgress,
   hideProgress,
 } = require('../js/picker.js');
@@ -417,6 +418,29 @@ test('全難易度の難易度別スコアページを順に取得してスコ�
   assert.strictEqual(result.length, 15);
 });
 
+test('指定した難易度のスコアページだけを取得する', async () => {
+  const requestedPaths = [];
+  const progress = [];
+  const fetchFn = async (requestPath) => {
+    requestedPaths.push(requestPath);
+    return { ok: true, text: async () => MUSIC_SCORE_HTML };
+  };
+  const result = await fetchMusicScoreList(
+    fetchFn,
+    (info) => progress.push(info),
+    [{ diff: 3, name: 'MASTER' }, { diff: 10, name: 'LUNATIC' }],
+  );
+  assert.deepStrictEqual(requestedPaths, [
+    '/ongeki-mobile/record/musicScoreLevel/search/?version=99&diff=3',
+    '/ongeki-mobile/record/musicScoreLevel/search/?version=99&diff=10',
+  ]);
+  assert.deepStrictEqual(progress, [
+    { name: 'MASTER', index: 1, total: 2 },
+    { name: 'LUNATIC', index: 2, total: 2 },
+  ]);
+  assert.strictEqual(result.length, 6);
+});
+
 test('難易度別スコアページを取得するたびに進捗を知らせる', async () => {
   const progress = [];
   const fetchFn = async () => ({ ok: true, text: async () => MUSIC_SCORE_HTML });
@@ -690,6 +714,53 @@ test('進捗パネルを消す', () => {
     assert.strictEqual(document.getElementById('ongeki-pscore-picker-progress'), null);
     // 表示されていなくてもエラーにならない
     hideProgress();
+  } finally {
+    globalThis.document = originalDocument;
+  }
+});
+
+// スキップ判定のテスト用の譜面定数データ（曲名は架空）
+// ☆5のレート値: BASIC 8.7 = 0.378、ADVANCED 12.5 = 0.781、EXPERT 14.7 = 1.08、MASTER 15.7 = 1.232
+const SKIP_SCORE_CONST_LIST = [
+  { title: '曲1', difficulty: 'Basic', level: '8+', const: 8.7 },
+  { title: '曲2', difficulty: 'Basic', level: '5', const: 5.0 },
+  { title: '曲1', difficulty: 'Advanced', level: '12+', const: 12.5 },
+  { title: '曲1', difficulty: 'Expert', level: '14+', const: 14.7 },
+  { title: '曲1', difficulty: 'Master', level: '15+', const: 15.7 },
+  // LUNATIC は譜面定数データに無い
+];
+
+test('☆5にしても枠の下限を超えない難易度を、スコアページの取得を省ける難易度とする', () => {
+  assert.deepStrictEqual(findSkippableDifficulties(SKIP_SCORE_CONST_LIST, RATE_TABLE, 0.9), ['BASIC', 'ADVANCED']);
+  // ☆5のレート値が下限と同じ場合も、合計値は増えないため省ける
+  assert.deepStrictEqual(findSkippableDifficulties(SKIP_SCORE_CONST_LIST, RATE_TABLE, 0.781), ['BASIC', 'ADVANCED']);
+  assert.deepStrictEqual(findSkippableDifficulties(SKIP_SCORE_CONST_LIST, RATE_TABLE, 0.78), ['BASIC']);
+  assert.deepStrictEqual(findSkippableDifficulties(SKIP_SCORE_CONST_LIST, RATE_TABLE, 1.1), ['BASIC', 'ADVANCED', 'EXPERT']);
+});
+
+test('枠の下限が 0 の場合や、譜面定数データに無い難易度は省かない', () => {
+  assert.deepStrictEqual(findSkippableDifficulties(SKIP_SCORE_CONST_LIST, RATE_TABLE, 0), []);
+  // LUNATIC は譜面定数データに無いため、下限が高くても省かない
+  assert.ok(!findSkippableDifficulties(SKIP_SCORE_CONST_LIST, RATE_TABLE, 2).includes('LUNATIC'));
+});
+
+test('取得を省いた処理は進捗パネルにスキップと表示する', () => {
+  const originalDocument = globalThis.document;
+  globalThis.document = new JSDOM('<!DOCTYPE html><body></body>').window.document;
+  try {
+    showProgress('score:EXPERT', ['score:BASIC', 'score:ADVANCED']);
+    const rows = [...document.querySelectorAll('#ongeki-pscore-picker-progress tr')]
+      .map((row) => [row.dataset.status, ...[...row.querySelectorAll('td')].map((cell) => cell.textContent)]);
+    assert.deepStrictEqual(rows, [
+      ['done', '✔ 完了', 'オンゲキNETへのログイン確認'],
+      ['done', '✔ 完了', 'プラチナスコア枠の曲と譜面定数データの取得'],
+      ['skipped', '－ スキップ', 'BASIC のスコア取得'],
+      ['skipped', '－ スキップ', 'ADVANCED のスコア取得'],
+      ['current', '▶ 進行中', 'EXPERT のスコア取得'],
+      ['pending', '・ 未着手', 'MASTER のスコア取得'],
+      ['pending', '・ 未着手', 'LUNATIC のスコア取得'],
+      ['pending', '・ 未着手', '候補曲の計算'],
+    ]);
   } finally {
     globalThis.document = originalDocument;
   }

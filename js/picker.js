@@ -72,11 +72,12 @@
     { id: 'calc', label: '候補曲の計算' },
   ];
 
-  // 進捗パネルに表示する各処理の状態（done: 完了、current: 進行中、pending: 未着手）
+  // 進捗パネルに表示する各処理の状態（done: 完了、current: 進行中、pending: 未着手、skipped: スキップ）
   const PROGRESS_STATUS = {
     done: { text: '✔ 完了', style: 'color:#8c8;' },
     current: { text: '▶ 進行中', style: 'color:#ff0;font-weight:bold;' },
     pending: { text: '・ 未着手', style: 'color:#999;' },
+    skipped: { text: '－ スキップ', style: 'color:#999;' },
   };
 
   /**
@@ -226,12 +227,13 @@
    * @param {Function} fetchFn fetch関数（テスト時に差し替え可能）
    * @param {Function} onProgress 各ページの取得前に呼ばれる関数。
    *   引数は { name: 難易度名, index: 何ページ目か（1始まり）, total: ページ数 }
-   * @returns {Promise<object[]>} 全難易度の曲情報の配列
+   * @param {object[]} diffs 取得する難易度（MUSIC_SCORE_DIFFS の要素。省略時は全難易度）
+   * @returns {Promise<object[]>} 取得した難易度の曲情報の配列
    */
-  async function fetchMusicScoreList(fetchFn = fetch, onProgress = () => {}) {
+  async function fetchMusicScoreList(fetchFn = fetch, onProgress = () => {}, diffs = MUSIC_SCORE_DIFFS) {
     const result = [];
-    for (const [index, { diff, name }] of MUSIC_SCORE_DIFFS.entries()) {
-      onProgress({ name, index: index + 1, total: MUSIC_SCORE_DIFFS.length });
+    for (const [index, { diff, name }] of diffs.entries()) {
+      onProgress({ name, index: index + 1, total: diffs.length });
       const doc = await fetchDocument(`${MUSIC_SCORE_PATH}${diff}`, fetchFn);
       result.push(...parseMusicScoreList(doc));
     }
@@ -524,6 +526,30 @@
   }
 
   /**
+   * スコアページの取得を省ける難易度を求める
+   * 譜面定数データにある最も高い譜面定数で☆5にしても枠の下限を超えない難易度は、候補曲が出ないため取得を省ける。
+   * 譜面定数データにその難易度の曲が無い場合や、レート値を求められない場合は判断できないため省かない
+   * @param {object[]} scoreConstList 譜面定数データ
+   * @param {object[]} rateTable プラチナスコアのレート値表
+   * @param {number} lowerRate プラチナスコア枠の下限のレート値
+   * @returns {string[]} 取得を省ける難易度名（MUSIC_SCORE_DIFFS の name）の配列
+   */
+  function findSkippableDifficulties(scoreConstList, rateTable, lowerRate) {
+    return MUSIC_SCORE_DIFFS
+      .filter(({ name }) => {
+        const consts = scoreConstList
+          .filter((entry) => entry.difficulty.toUpperCase() === name)
+          .map((entry) => entry.const);
+        if (consts.length === 0) {
+          return false;
+        }
+        const maxRate = findPlatinumRate(rateTable, Math.max(...consts), PLATINUM_STAR_MAX);
+        return maxRate !== null && maxRate <= lowerRate;
+      })
+      .map(({ name }) => name);
+  }
+
+  /**
    * プラチナスコア枠の合計値を増やせる曲の候補を、上げやすい順に求める
    * 上げやすさは、枠の下限のレート値を超えるまでに必要なプラチナスコアの少なさとする。
    * 同じ場合はプラチナスコアの理論値が大きい順、それも同じ場合は合計値の上昇量が大きい順とする
@@ -650,8 +676,9 @@
    * 処理は PROGRESS_STEPS の順に進むため、指定した処理より前は完了、後は未着手とする。
    * パネルが無ければ作成し、あれば一覧だけを置き換える
    * @param {string} stepId 進行中の処理のID（PROGRESS_STEPS の id）
+   * @param {string[]} skippedStepIds 行わない処理のID（スキップと表示する）
    */
-  function showProgress(stepId) {
+  function showProgress(stepId, skippedStepIds = []) {
     const currentIndex = PROGRESS_STEPS.findIndex((step) => step.id === stepId);
     if (currentIndex === -1) {
       return;
@@ -678,7 +705,9 @@
     list.textContent = '';
     PROGRESS_STEPS.forEach((step, index) => {
       let status = 'pending';
-      if (index < currentIndex) {
+      if (skippedStepIds.includes(step.id)) {
+        status = 'skipped';
+      } else if (index < currentIndex) {
         status = 'done';
       } else if (index === currentIndex) {
         status = 'current';
@@ -749,18 +778,13 @@
 
     let platinumMusic;
     let rateData;
-    let scoreList;
     try {
       showProgress('rating');
       [platinumMusic, rateData] = await Promise.all([fetchRatingTargetMusic(), fetchRateData()]);
-      scoreList = await fetchMusicScoreList(fetch, ({ name }) => showProgress(`score:${name}`));
     } catch (e) {
       alertWithoutProgress(`データの取得に失敗しました。\n${e.message}`);
       return;
     }
-
-    showProgress('calc');
-    await waitForRender();
 
     const ratedMusic = calcPlatinumRates(platinumMusic, rateData.scoreConstList, rateData.rateTable);
 
@@ -774,13 +798,36 @@
       console.warn('譜面定数データに曲名が見つからない曲:', missingTitleMusic.map((music) => music.title));
     }
 
-    const { lowerRate, candidates } = pickCandidates(
-      scoreList, ratedMusic, rateData.scoreConstList, rateData.rateTable,
-    );
+    // 枠の下限が求められない場合は候補曲を求められないため、スコアページを取得する前に終える
+    const lowerRate = calcLowerRate(ratedMusic);
     if (lowerRate === null) {
       alertWithoutProgress('プラチナスコア枠の曲のレートを計算できなかったため、候補曲を求められませんでした。');
       return;
     }
+
+    // ☆5にしても枠の下限を超えない難易度は、スコアページの取得を省く
+    const skippedNames = findSkippableDifficulties(rateData.scoreConstList, rateData.rateTable, lowerRate);
+    const skippedStepIds = skippedNames.map((name) => `score:${name}`);
+    const targetDiffs = MUSIC_SCORE_DIFFS.filter(({ name }) => !skippedNames.includes(name));
+
+    let scoreList;
+    try {
+      scoreList = await fetchMusicScoreList(
+        fetch,
+        ({ name }) => showProgress(`score:${name}`, skippedStepIds),
+        targetDiffs,
+      );
+    } catch (e) {
+      alertWithoutProgress(`データの取得に失敗しました。\n${e.message}`);
+      return;
+    }
+
+    showProgress('calc', skippedStepIds);
+    await waitForRender();
+
+    const { candidates } = pickCandidates(
+      scoreList, ratedMusic, rateData.scoreConstList, rateData.rateTable,
+    );
 
     // 動作確認用
     console.table(candidates);
@@ -796,6 +843,9 @@
     }
     if (unknownCount > 0) {
       notes.push(`プラチナスコア枠の${unknownCount}曲はレートを計算できなかったため、枠の下限の計算から除きました`);
+    }
+    if (skippedNames.length > 0) {
+      notes.push(`${skippedNames.join('・')} は☆5にしても枠の下限を超えないため、スコアの取得を省きました`);
     }
     hideProgress();
     showCandidates(lowerRate, candidates, notes);
@@ -827,6 +877,7 @@
       calcRequiredScore,
       resolveScoreConst,
       calcPlatinumTarget,
+      findSkippableDifficulties,
       pickCandidates,
       showCandidates,
       showProgress,
