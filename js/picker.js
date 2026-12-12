@@ -285,12 +285,13 @@
 
   /**
    * JSONファイルを取得する
+   * データ更新がすぐ反映されるよう、ブラウザのキャッシュを使う前に毎回サーバーへ更新を確認する（cache: 'no-cache'）
    * @param {string} url 取得するJSONのURL
    * @param {Function} fetchFn fetch関数（テスト時に差し替え可能）
    * @returns {Promise<any>} 取得したJSONの内容
    */
   async function fetchJson(url, fetchFn = fetch) {
-    const response = await fetchFn(url);
+    const response = await fetchFn(url, { cache: 'no-cache' });
     if (!response.ok) {
       throw new Error(`${url} の取得に失敗しました（ステータス: ${response.status}）`);
     }

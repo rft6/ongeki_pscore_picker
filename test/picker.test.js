@@ -423,8 +423,10 @@ test('JSONの取得に失敗した場合はエラーになる', async () => {
 
 test('譜面定数データとレート値表を取得する', async () => {
   const requestedUrls = [];
-  const fetchFn = async (url) => {
+  const fetchFn = async (url, options) => {
     requestedUrls.push(url);
+    // 更新されたデータがすぐ反映されるよう、キャッシュの再検証を指定していること
+    assert.strictEqual(options && options.cache, 'no-cache');
     const body = url.endsWith('/score_const.json') ? SCORE_CONST_LIST : RATE_TABLE;
     return { ok: true, json: async () => body };
   };
