@@ -64,6 +64,21 @@
   // 進捗の表示パネルの要素ID
   const PROGRESS_PANEL_ID = 'ongeki-pscore-picker-progress';
 
+  // 進捗パネルに表示する処理の一覧（上から順に実行する）
+  const PROGRESS_STEPS = [
+    { id: 'login', label: 'オンゲキNETへのログイン確認' },
+    { id: 'rating', label: 'プラチナスコア枠の曲と譜面定数データの取得' },
+    ...MUSIC_SCORE_DIFFS.map(({ name }) => ({ id: `score:${name}`, label: `${name} のスコア取得` })),
+    { id: 'calc', label: '候補曲の計算' },
+  ];
+
+  // 進捗パネルに表示する各処理の状態（done: 完了、current: 進行中、pending: 未着手）
+  const PROGRESS_STATUS = {
+    done: { text: '✔ 完了', style: 'color:#8c8;' },
+    current: { text: '▶ 進行中', style: 'color:#ff0;font-weight:bold;' },
+    pending: { text: '・ 未着手', style: 'color:#999;' },
+  };
+
   /**
    * 指定したホスト名がオンゲキNETかどうかを判定する
    * @param {string} hostname 判定するホスト名
@@ -631,28 +646,55 @@
   }
 
   /**
-   * 処理中の内容を進捗パネルに表示する
-   * パネルが無ければ作成し、あればメッセージだけを置き換える
-   * @param {string} message 表示するメッセージ
+   * 処理の一覧を、完了・進行中・未着手が分かる形で進捗パネルに表示する
+   * 処理は PROGRESS_STEPS の順に進むため、指定した処理より前は完了、後は未着手とする。
+   * パネルが無ければ作成し、あれば一覧だけを置き換える
+   * @param {string} stepId 進行中の処理のID（PROGRESS_STEPS の id）
    */
-  function showProgress(message) {
+  function showProgress(stepId) {
+    const currentIndex = PROGRESS_STEPS.findIndex((step) => step.id === stepId);
+    if (currentIndex === -1) {
+      return;
+    }
+
     let panel = document.getElementById(PROGRESS_PANEL_ID);
     if (!panel) {
       panel = document.createElement('div');
       panel.id = PROGRESS_PANEL_ID;
       panel.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:2147483647;'
         + 'max-width:90%;background:#333;color:#fff;border-radius:8px;padding:10px 16px;font-size:13px;'
-        + 'line-height:1.4;text-align:left;box-shadow:0 4px 16px rgba(0,0,0,0.4);';
+        + 'line-height:1.6;text-align:left;box-shadow:0 4px 16px rgba(0,0,0,0.4);';
       const title = document.createElement('div');
       title.textContent = 'Pスコア候補曲を集計中';
       title.style.cssText = 'font-weight:bold;margin-bottom:4px;';
       panel.appendChild(title);
-      const body = document.createElement('div');
-      body.className = 'message';
-      panel.appendChild(body);
+      const list = document.createElement('table');
+      list.style.cssText = 'border-collapse:collapse;';
+      panel.appendChild(list);
       document.body.appendChild(panel);
     }
-    panel.querySelector('.message').textContent = message;
+
+    const list = panel.querySelector('table');
+    list.textContent = '';
+    PROGRESS_STEPS.forEach((step, index) => {
+      let status = 'pending';
+      if (index < currentIndex) {
+        status = 'done';
+      } else if (index === currentIndex) {
+        status = 'current';
+      }
+      const row = document.createElement('tr');
+      row.dataset.status = status;
+      row.style.cssText = PROGRESS_STATUS[status].style;
+      const statusCell = document.createElement('td');
+      statusCell.textContent = PROGRESS_STATUS[status].text;
+      statusCell.style.cssText = 'padding-right:12px;white-space:nowrap;';
+      const labelCell = document.createElement('td');
+      labelCell.textContent = step.label;
+      row.appendChild(statusCell);
+      row.appendChild(labelCell);
+      list.appendChild(row);
+    });
   }
 
   /**
@@ -699,7 +741,7 @@
       previousResult.remove();
     }
 
-    showProgress('オンゲキNETへのログインを確認しています…');
+    showProgress('login');
     if (!(await checkLoggedIn())) {
       alertWithoutProgress('オンゲキNETにログインしてから実行してください。');
       return;
@@ -709,17 +751,15 @@
     let rateData;
     let scoreList;
     try {
-      showProgress('プラチナスコア枠の曲と譜面定数データを取得しています…');
+      showProgress('rating');
       [platinumMusic, rateData] = await Promise.all([fetchRatingTargetMusic(), fetchRateData()]);
-      scoreList = await fetchMusicScoreList(fetch, ({ name, index, total }) => {
-        showProgress(`${name} のスコアを取得しています…（${index}/${total}）`);
-      });
+      scoreList = await fetchMusicScoreList(fetch, ({ name }) => showProgress(`score:${name}`));
     } catch (e) {
       alertWithoutProgress(`データの取得に失敗しました。\n${e.message}`);
       return;
     }
 
-    showProgress('候補曲を計算しています…');
+    showProgress('calc');
     await waitForRender();
 
     const ratedMusic = calcPlatinumRates(platinumMusic, rateData.scoreConstList, rateData.rateTable);

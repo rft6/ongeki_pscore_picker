@@ -648,18 +648,44 @@ test('候補曲が無い場合はその旨を表示する', () => {
   }
 });
 
-test('進捗パネルにメッセージを表示し、更新・消去できる', () => {
+test('進捗パネルに処理の一覧を、完了・進行中・未着手が分かる形で表示する', () => {
   const originalDocument = globalThis.document;
   globalThis.document = new JSDOM('<!DOCTYPE html><body></body>').window.document;
   try {
-    showProgress('ログインを確認しています…');
-    showProgress('EXPERT のスコアを取得しています…（3/5）');
+    const readRows = () => [...document.querySelectorAll('#ongeki-pscore-picker-progress tr')]
+      .map((row) => [row.dataset.status, ...[...row.querySelectorAll('td')].map((cell) => cell.textContent)]);
 
-    // パネルは1つだけで、メッセージが置き換わる
-    const panels = document.querySelectorAll('#ongeki-pscore-picker-progress');
-    assert.strictEqual(panels.length, 1);
-    assert.strictEqual(panels[0].querySelector('.message').textContent, 'EXPERT のスコアを取得しています…（3/5）');
+    showProgress('login');
+    assert.deepStrictEqual(readRows()[0], ['current', '▶ 進行中', 'オンゲキNETへのログイン確認']);
+    assert.ok(readRows().slice(1).every(([status]) => status === 'pending'));
 
+    showProgress('score:EXPERT');
+    // パネルは1つだけで、一覧が置き換わる
+    assert.strictEqual(document.querySelectorAll('#ongeki-pscore-picker-progress').length, 1);
+    assert.deepStrictEqual(readRows(), [
+      ['done', '✔ 完了', 'オンゲキNETへのログイン確認'],
+      ['done', '✔ 完了', 'プラチナスコア枠の曲と譜面定数データの取得'],
+      ['done', '✔ 完了', 'BASIC のスコア取得'],
+      ['done', '✔ 完了', 'ADVANCED のスコア取得'],
+      ['current', '▶ 進行中', 'EXPERT のスコア取得'],
+      ['pending', '・ 未着手', 'MASTER のスコア取得'],
+      ['pending', '・ 未着手', 'LUNATIC のスコア取得'],
+      ['pending', '・ 未着手', '候補曲の計算'],
+    ]);
+
+    // 存在しない処理を指定しても表示は変わらない
+    showProgress('unknown');
+    assert.strictEqual(readRows()[4][0], 'current');
+  } finally {
+    globalThis.document = originalDocument;
+  }
+});
+
+test('進捗パネルを消す', () => {
+  const originalDocument = globalThis.document;
+  globalThis.document = new JSDOM('<!DOCTYPE html><body></body>').window.document;
+  try {
+    showProgress('calc');
     hideProgress();
     assert.strictEqual(document.getElementById('ongeki-pscore-picker-progress'), null);
     // 表示されていなくてもエラーにならない
