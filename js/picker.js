@@ -750,7 +750,7 @@
 
     const table = create('table', undefined, 'border-collapse:collapse;margin-top:8px;');
     const header = create('tr');
-    ['#', '曲名', '難易度', 'レベル', '譜面定数', '現在', '目標', '必要Pスコア', 'レート'].forEach((label) => {
+    ['#', '曲名', '難易度', 'レベル', '譜面定数', '現在', '目標', '必要Pスコア', '目標レート'].forEach((label) => {
       header.appendChild(create('th', label, `${cellStyle}background:#eee;`));
     });
     table.appendChild(header);
