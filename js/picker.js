@@ -14,13 +14,9 @@
   // レート対象曲ページのパス
   const RATING_TARGET_PATH = '/ongeki-mobile/home/ratingTargetMusic/';
 
-  // 見出し画像名（title_ratingmusic_XXX.png の XXX 部分）と枠の対応
-  // ここに無い見出し（各枠の候補曲など）の曲は取得対象外とする
-  const RATING_SECTIONS = {
-    bestnew: { key: 'new', label: '新曲枠' },
-    best: { key: 'best', label: 'ベスト枠' },
-    new_platinum: { key: 'platinum', label: 'プラチナスコア枠' },
-  };
+  // プラチナスコア枠の見出し画像名（title_ratingmusic_XXX.png の XXX 部分）
+  // これ以外の見出し（新曲枠・ベスト枠・各枠の候補曲など）の曲は取得対象外とする
+  const PLATINUM_SECTION_NAME = 'new_platinum';
 
   /**
    * 指定したホスト名がオンゲキNETかどうかを判定する
@@ -88,7 +84,7 @@
   }
 
   /**
-   * 曲ブロック要素から曲情報を取り出す
+   * プラチナスコア枠の曲ブロック要素から曲情報を取り出す
    * @param {Element} block 曲ブロック要素（div.basic_btn）
    * @returns {object} 曲情報
    */
@@ -103,73 +99,50 @@
     const diffMatch = diffImage ? diffImage.getAttribute('src').match(/diff_([a-z]+)\.png/) : null;
     const idxInput = block.querySelector('input[name="idx"]');
 
-    const music = {
+    // プラチナスコアは「現在値 / 理論値」形式
+    const [score, max] = getText('.platinum_score_text_block').split('/');
+
+    return {
       title: getText('.music_label'),
       difficulty: diffMatch ? diffMatch[1].toUpperCase() : '',
       level: getText('.score_level'),
       idx: idxInput ? idxInput.value : '',
-      technicalScore: null,
-      platinumScore: null,
-      platinumMaxScore: null,
+      platinumScore: parseNumber(score),
+      platinumMaxScore: parseNumber(max),
     };
-
-    const platinumText = getText('.platinum_score_text_block');
-    if (platinumText) {
-      // プラチナスコアは「現在値 / 理論値」形式
-      const [score, max] = platinumText.split('/');
-      music.platinumScore = parseNumber(score);
-      music.platinumMaxScore = parseNumber(max);
-    } else {
-      music.technicalScore = parseNumber(getText('.score_value'));
-    }
-    return music;
   }
 
   /**
-   * レート対象曲ページのドキュメントから、枠ごとの曲一覧を取り出す
+   * レート対象曲ページのドキュメントから、プラチナスコア枠の曲一覧を取り出す
    * @param {Document} doc レート対象曲ページのドキュメント
-   * @returns {object} 枠のキーごとの曲情報の配列
+   * @returns {object[]} プラチナスコア枠の曲情報の配列
    */
   function parseRatingTargetMusic(doc) {
-    const result = {};
-    Object.values(RATING_SECTIONS).forEach((section) => {
-      result[section.key] = [];
-    });
+    const result = [];
 
-    // 見出し画像と曲ブロックを文書順にたどり、直前の見出しの枠に曲を振り分ける
-    let currentSection = null;
+    // 見出し画像と曲ブロックを文書順にたどり、プラチナスコア枠の見出し直後の曲だけを取り出す
+    let inPlatinumSection = false;
     doc.querySelectorAll('img.title, div.basic_btn').forEach((element) => {
       if (element.matches('img.title')) {
         const match = (element.getAttribute('src') || '').match(/title_ratingmusic_([a-z_]+)\.png/);
-        currentSection = match ? RATING_SECTIONS[match[1]] || null : null;
+        inPlatinumSection = match !== null && match[1] === PLATINUM_SECTION_NAME;
         return;
       }
-      if (currentSection) {
-        result[currentSection.key].push(parseMusicBlock(element));
+      if (inPlatinumSection) {
+        result.push(parseMusicBlock(element));
       }
     });
     return result;
   }
 
   /**
-   * レート対象曲を取得する
+   * レート対象曲ページからプラチナスコア枠の曲を取得する
    * @param {Function} fetchFn fetch関数（テスト時に差し替え可能）
-   * @returns {Promise<object>} 枠のキーごとの曲情報の配列
+   * @returns {Promise<object[]>} プラチナスコア枠の曲情報の配列
    */
   async function fetchRatingTargetMusic(fetchFn = fetch) {
     const doc = await fetchDocument(RATING_TARGET_PATH, fetchFn);
     return parseRatingTargetMusic(doc);
-  }
-
-  /**
-   * 取得したレート対象曲をコンソールに出力する（動作確認用）
-   * @param {object} ratingTargetMusic 枠のキーごとの曲情報の配列
-   */
-  function logRatingTargetMusic(ratingTargetMusic) {
-    Object.values(RATING_SECTIONS).forEach((section) => {
-      console.log(`【${section.label}】${ratingTargetMusic[section.key].length}曲`);
-      console.table(ratingTargetMusic[section.key]);
-    });
   }
 
   /**
@@ -185,20 +158,17 @@
       return;
     }
 
-    let ratingTargetMusic;
+    let platinumMusic;
     try {
-      ratingTargetMusic = await fetchRatingTargetMusic();
+      platinumMusic = await fetchRatingTargetMusic();
     } catch (e) {
       alert(`レート対象曲の取得に失敗しました。\n${e.message}`);
       return;
     }
 
     // 動作確認用
-    logRatingTargetMusic(ratingTargetMusic);
-    const summary = Object.values(RATING_SECTIONS)
-      .map((section) => `${section.label}: ${ratingTargetMusic[section.key].length}曲`)
-      .join('\n');
-    alert(`レート対象曲を取得しました。詳細はコンソールを確認してください。\n${summary}`);
+    console.table(platinumMusic);
+    alert(`プラチナスコア枠の曲を${platinumMusic.length}曲取得しました。詳細はコンソールを確認してください。`);
   }
 
   // Node.js（テスト）から読み込まれた場合は関数を公開し、ブラウザではメイン処理を実行する

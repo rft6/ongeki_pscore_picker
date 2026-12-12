@@ -88,44 +88,34 @@ test('取得したHTMLをドキュメントとして返す', async () => {
   assert.strictEqual(doc.querySelector('.music_label').textContent, '曲名');
 });
 
-test('レート対象曲ページから枠ごとの曲一覧を取り出す', () => {
+test('レート対象曲ページからプラチナスコア枠の曲一覧を取り出す', () => {
   const doc = new DOMParser().parseFromString(RATING_TARGET_HTML, 'text/html');
   const result = parseRatingTargetMusic(doc);
 
-  // 新曲枠・ベスト枠・プラチナスコア枠のみ取得する（曲が無い枠は空配列）
-  assert.deepStrictEqual(Object.keys(result), ['new', 'best', 'platinum']);
-  assert.strictEqual(result.new.length, 2);
-  assert.strictEqual(result.best.length, 0);
-  assert.strictEqual(result.platinum.length, 1);
+  // プラチナスコア枠の曲のみ取得する
+  assert.deepStrictEqual(result, [
+    {
+      title: 'テスト曲3',
+      difficulty: 'EXPERT',
+      level: '13',
+      idx: 'idx_platinum_1',
+      platinumScore: 2978,
+      platinumMaxScore: 3038,
+    },
+  ]);
 
-  // テクニカルスコアの曲
-  assert.deepStrictEqual(result.new[0], {
-    title: "Test & Song's 1",
-    difficulty: 'MASTER',
-    level: '14+',
-    idx: 'idx_new_1',
-    technicalScore: 1007846,
-    platinumScore: null,
-    platinumMaxScore: null,
-  });
-  assert.strictEqual(result.new[1].difficulty, 'LUNATIC');
-  assert.strictEqual(result.new[1].technicalScore, 998000);
-
-  // プラチナスコアの曲
-  assert.deepStrictEqual(result.platinum[0], {
-    title: 'テスト曲3',
-    difficulty: 'EXPERT',
-    level: '13',
-    idx: 'idx_platinum_1',
-    technicalScore: null,
-    platinumScore: 2978,
-    platinumMaxScore: 3038,
-  });
-
-  // 見出し外の要素や候補曲（ベスト枠候補のテスト曲4）は含まれない
-  const titles = Object.values(result).flat().map((music) => music.title);
+  // 新曲枠の曲（テスト曲1・2）、候補曲（テスト曲4）、見出し外の要素は含まれない
+  const titles = result.map((music) => music.title);
+  assert.ok(!titles.includes("Test & Song's 1"));
+  assert.ok(!titles.includes('テスト曲2'));
   assert.ok(!titles.includes('テスト曲4'));
   assert.ok(!titles.some((title) => title.includes('プレイヤー情報')));
+});
+
+test('プラチナスコア枠が無い場合は空配列を返す', () => {
+  const html = RATING_TARGET_HTML.replace('title_ratingmusic_new_platinum.png', 'title_ratingmusic_best.png');
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  assert.deepStrictEqual(parseRatingTargetMusic(doc), []);
 });
 
 test('レート対象曲ページを取得して曲一覧を返す', async () => {
@@ -136,6 +126,6 @@ test('レート対象曲ページを取得して曲一覧を返す', async () =>
   };
   const result = await fetchRatingTargetMusic(fetchFn);
   assert.strictEqual(requestedPath, '/ongeki-mobile/home/ratingTargetMusic/');
-  assert.strictEqual(result.new.length, 2);
-  assert.strictEqual(result.platinum.length, 1);
+  assert.strictEqual(result.length, 1);
+  assert.strictEqual(result[0].title, 'テスト曲3');
 });
