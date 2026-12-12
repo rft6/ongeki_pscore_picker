@@ -46,14 +46,23 @@
   // 難易度別スコアページのパス（末尾に難易度の番号を付ける）
   const MUSIC_SCORE_PATH = '/ongeki-mobile/record/musicScoreLevel/search/?version=99&diff=';
 
-  // 難易度別スコアページの難易度の番号（BASIC, ADVANCED, EXPERT, MASTER, LUNATIC）
-  const MUSIC_SCORE_DIFFS = [0, 1, 2, 3, 10];
+  // 難易度別スコアページの難易度（diff: URLに付ける番号、name: 進捗表示用の名前）
+  const MUSIC_SCORE_DIFFS = [
+    { diff: 0, name: 'BASIC' },
+    { diff: 1, name: 'ADVANCED' },
+    { diff: 2, name: 'EXPERT' },
+    { diff: 3, name: 'MASTER' },
+    { diff: 10, name: 'LUNATIC' },
+  ];
 
   // 表示する候補曲の件数
   const CANDIDATE_LIMIT = 10;
 
   // 候補曲の表示パネルの要素ID
   const RESULT_PANEL_ID = 'ongeki-pscore-picker-result';
+
+  // 進捗の表示パネルの要素ID
+  const PROGRESS_PANEL_ID = 'ongeki-pscore-picker-progress';
 
   /**
    * 指定したホスト名がオンゲキNETかどうかを判定する
@@ -200,11 +209,14 @@
    * 全難易度の難易度別スコアページから、曲ごとのスコア一覧を取得する
    * サーバーに負荷をかけないよう、1ページずつ順に取得する
    * @param {Function} fetchFn fetch関数（テスト時に差し替え可能）
+   * @param {Function} onProgress 各ページの取得前に呼ばれる関数。
+   *   引数は { name: 難易度名, index: 何ページ目か（1始まり）, total: ページ数 }
    * @returns {Promise<object[]>} 全難易度の曲情報の配列
    */
-  async function fetchMusicScoreList(fetchFn = fetch) {
+  async function fetchMusicScoreList(fetchFn = fetch, onProgress = () => {}) {
     const result = [];
-    for (const diff of MUSIC_SCORE_DIFFS) {
+    for (const [index, { diff, name }] of MUSIC_SCORE_DIFFS.entries()) {
+      onProgress({ name, index: index + 1, total: MUSIC_SCORE_DIFFS.length });
       const doc = await fetchDocument(`${MUSIC_SCORE_PATH}${diff}`, fetchFn);
       result.push(...parseMusicScoreList(doc));
     }
@@ -619,6 +631,60 @@
   }
 
   /**
+   * 処理中の内容を進捗パネルに表示する
+   * パネルが無ければ作成し、あればメッセージだけを置き換える
+   * @param {string} message 表示するメッセージ
+   */
+  function showProgress(message) {
+    let panel = document.getElementById(PROGRESS_PANEL_ID);
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = PROGRESS_PANEL_ID;
+      panel.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:2147483647;'
+        + 'max-width:90%;background:#333;color:#fff;border-radius:8px;padding:10px 16px;font-size:13px;'
+        + 'line-height:1.4;text-align:left;box-shadow:0 4px 16px rgba(0,0,0,0.4);';
+      const title = document.createElement('div');
+      title.textContent = 'Pスコア候補曲を集計中';
+      title.style.cssText = 'font-weight:bold;margin-bottom:4px;';
+      panel.appendChild(title);
+      const body = document.createElement('div');
+      body.className = 'message';
+      panel.appendChild(body);
+      document.body.appendChild(panel);
+    }
+    panel.querySelector('.message').textContent = message;
+  }
+
+  /**
+   * 進捗パネルを消す
+   */
+  function hideProgress() {
+    const panel = document.getElementById(PROGRESS_PANEL_ID);
+    if (panel) {
+      panel.remove();
+    }
+  }
+
+  /**
+   * 画面の描画を待つ（重い同期処理の前に進捗表示を反映させるため）
+   * @returns {Promise<void>}
+   */
+  function waitForRender() {
+    return new Promise((resolve) => {
+      requestAnimationFrame(() => setTimeout(resolve, 0));
+    });
+  }
+
+  /**
+   * 進捗パネルを消してからメッセージを表示する
+   * @param {string} message 表示するメッセージ
+   */
+  function alertWithoutProgress(message) {
+    hideProgress();
+    alert(message);
+  }
+
+  /**
    * メイン処理
    */
   async function main() {
@@ -626,8 +692,16 @@
       alert('オンゲキNET上で実行してください。');
       return;
     }
+
+    // 前回の結果が表示されていれば消し、進捗を見えるようにする
+    const previousResult = document.getElementById(RESULT_PANEL_ID);
+    if (previousResult) {
+      previousResult.remove();
+    }
+
+    showProgress('オンゲキNETへのログインを確認しています…');
     if (!(await checkLoggedIn())) {
-      alert('オンゲキNETにログインしてから実行してください。');
+      alertWithoutProgress('オンゲキNETにログインしてから実行してください。');
       return;
     }
 
@@ -635,12 +709,18 @@
     let rateData;
     let scoreList;
     try {
+      showProgress('プラチナスコア枠の曲と譜面定数データを取得しています…');
       [platinumMusic, rateData] = await Promise.all([fetchRatingTargetMusic(), fetchRateData()]);
-      scoreList = await fetchMusicScoreList();
+      scoreList = await fetchMusicScoreList(fetch, ({ name, index, total }) => {
+        showProgress(`${name} のスコアを取得しています…（${index}/${total}）`);
+      });
     } catch (e) {
-      alert(`データの取得に失敗しました。\n${e.message}`);
+      alertWithoutProgress(`データの取得に失敗しました。\n${e.message}`);
       return;
     }
+
+    showProgress('候補曲を計算しています…');
+    await waitForRender();
 
     const ratedMusic = calcPlatinumRates(platinumMusic, rateData.scoreConstList, rateData.rateTable);
 
@@ -658,7 +738,7 @@
       scoreList, ratedMusic, rateData.scoreConstList, rateData.rateTable,
     );
     if (lowerRate === null) {
-      alert('プラチナスコア枠の曲のレートを計算できなかったため、候補曲を求められませんでした。');
+      alertWithoutProgress('プラチナスコア枠の曲のレートを計算できなかったため、候補曲を求められませんでした。');
       return;
     }
 
@@ -677,6 +757,7 @@
     if (unknownCount > 0) {
       notes.push(`プラチナスコア枠の${unknownCount}曲はレートを計算できなかったため、枠の下限の計算から除きました`);
     }
+    hideProgress();
     showCandidates(lowerRate, candidates, notes);
   }
 
@@ -708,8 +789,14 @@
       calcPlatinumTarget,
       pickCandidates,
       showCandidates,
+      showProgress,
+      hideProgress,
     };
   } else {
-    main();
+    // 想定外のエラーで進捗表示が残らないようにする
+    main().catch((e) => {
+      console.error(e);
+      alertWithoutProgress(`エラーが発生しました。\n${e.message}`);
+    });
   }
 })();

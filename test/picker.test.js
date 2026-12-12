@@ -29,6 +29,8 @@ const {
   calcPlatinumTarget,
   pickCandidates,
   showCandidates,
+  showProgress,
+  hideProgress,
 } = require('../js/picker.js');
 
 // ブラウザのDOMParserをjsdomで代用する
@@ -415,6 +417,19 @@ test('全難易度の難易度別スコアページを順に取得してスコ�
   assert.strictEqual(result.length, 15);
 });
 
+test('難易度別スコアページを取得するたびに進捗を知らせる', async () => {
+  const progress = [];
+  const fetchFn = async () => ({ ok: true, text: async () => MUSIC_SCORE_HTML });
+  await fetchMusicScoreList(fetchFn, (info) => progress.push(info));
+  assert.deepStrictEqual(progress, [
+    { name: 'BASIC', index: 1, total: 5 },
+    { name: 'ADVANCED', index: 2, total: 5 },
+    { name: 'EXPERT', index: 3, total: 5 },
+    { name: 'MASTER', index: 4, total: 5 },
+    { name: 'LUNATIC', index: 5, total: 5 },
+  ]);
+});
+
 test('難易度別スコアページの取得に失敗した場合はエラーになる', async () => {
   const fetchFn = createMockFetch({ ok: false, status: 503 });
   await assert.rejects(fetchMusicScoreList(fetchFn), /ステータス: 503/);
@@ -628,6 +643,27 @@ test('候補曲が無い場合はその旨を表示する', () => {
   try {
     showCandidates(0.8, [], []);
     assert.ok(document.getElementById('ongeki-pscore-picker-result').textContent.includes('見つかりませんでした'));
+  } finally {
+    globalThis.document = originalDocument;
+  }
+});
+
+test('進捗パネルにメッセージを表示し、更新・消去できる', () => {
+  const originalDocument = globalThis.document;
+  globalThis.document = new JSDOM('<!DOCTYPE html><body></body>').window.document;
+  try {
+    showProgress('ログインを確認しています…');
+    showProgress('EXPERT のスコアを取得しています…（3/5）');
+
+    // パネルは1つだけで、メッセージが置き換わる
+    const panels = document.querySelectorAll('#ongeki-pscore-picker-progress');
+    assert.strictEqual(panels.length, 1);
+    assert.strictEqual(panels[0].querySelector('.message').textContent, 'EXPERT のスコアを取得しています…（3/5）');
+
+    hideProgress();
+    assert.strictEqual(document.getElementById('ongeki-pscore-picker-progress'), null);
+    // 表示されていなくてもエラーにならない
+    hideProgress();
   } finally {
     globalThis.document = originalDocument;
   }
