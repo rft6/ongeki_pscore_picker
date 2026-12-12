@@ -72,8 +72,7 @@
 
   // 進捗パネルに表示する処理の一覧（上から順に実行する）
   const PROGRESS_STEPS = [
-    { id: 'login', label: 'オンゲキNETへのログイン確認' },
-    { id: 'course', label: 'オンゲキプレミアムコースの加入確認' },
+    { id: 'account', label: 'オンゲキNETへのログインとオンゲキプレミアムコース加入の確認' },
     { id: 'rating', label: 'プラチナスコア枠の曲と譜面定数データの取得' },
     ...MUSIC_SCORE_DIFFS.map(({ name }) => ({ id: `score:${name}`, label: `${name} のスコア取得` })),
     { id: 'calc', label: '候補曲の計算' },
@@ -113,21 +112,6 @@
   }
 
   /**
-   * オンゲキNETにログイン済みかどうかを確認する
-   * @param {Function} fetchFn fetch関数（テスト時に差し替え可能）
-   * @returns {Promise<boolean>} ログイン済みであれば true
-   */
-  async function checkLoggedIn(fetchFn = fetch) {
-    try {
-      const response = await fetchFn(HOME_PATH, { credentials: 'same-origin' });
-      return response.ok && isLoggedInUrl(response.url);
-    } catch (e) {
-      // 通信エラー時は確認できないため未ログイン扱い
-      return false;
-    }
-  }
-
-  /**
    * カンマ区切りの数値文字列を数値に変換する
    * @param {string} text 変換する文字列（例: "1,007,846"）
    * @returns {number|null} 数値（変換できない場合は null）
@@ -138,18 +122,36 @@
   }
 
   /**
+   * HTML文字列をドキュメントに変換する
+   * @param {string} html 変換するHTML
+   * @returns {Document} ドキュメント
+   */
+  function parseHtml(html) {
+    return new DOMParser().parseFromString(html, 'text/html');
+  }
+
+  /**
+   * 指定パスのページを取得し、HTML文字列として返す
+   * @param {string} path 取得するページのパス
+   * @param {Function} fetchFn fetch関数（テスト時に差し替え可能）
+   * @returns {Promise<string>} 取得したページのHTML
+   */
+  async function fetchHtml(path, fetchFn = fetch) {
+    const response = await fetchFn(path, { credentials: 'same-origin' });
+    if (!response.ok) {
+      throw new Error(`ページの取得に失敗しました（ステータス: ${response.status}）`);
+    }
+    return response.text();
+  }
+
+  /**
    * 指定パスのページを取得し、HTMLドキュメントとして返す
    * @param {string} path 取得するページのパス
    * @param {Function} fetchFn fetch関数（テスト時に差し替え可能）
    * @returns {Promise<Document>} 取得したページのドキュメント
    */
   async function fetchDocument(path, fetchFn = fetch) {
-    const response = await fetchFn(path, { credentials: 'same-origin' });
-    if (!response.ok) {
-      throw new Error(`ページの取得に失敗しました（ステータス: ${response.status}）`);
-    }
-    const html = await response.text();
-    return new DOMParser().parseFromString(html, 'text/html');
+    return parseHtml(await fetchHtml(path, fetchFn));
   }
 
   /**
@@ -179,13 +181,26 @@
   }
 
   /**
-   * ユーザー設定ページから、加入中のコース名を取得する
+   * ユーザー設定ページを取得し、ログイン済みかどうかと加入中のコース名を調べる
+   * ユーザー設定ページはホームページ配下にあり、未ログイン時はログインページ等へリダイレクトされるため、
+   * 1回の取得でログイン確認とコース確認を済ませる
    * @param {Function} fetchFn fetch関数（テスト時に差し替え可能）
-   * @returns {Promise<string|null>} コース名（見つからない場合は null）
+   * @returns {Promise<{loggedIn: boolean, courseName: string|null}>}
+   *   ログイン済みかどうかとコース名（未ログイン時・見つからない場合は null）
    */
-  async function fetchCourseName(fetchFn = fetch) {
-    const doc = await fetchDocument(USER_OPTION_PATH, fetchFn);
-    return parseCourseName(doc);
+  async function fetchAccountStatus(fetchFn = fetch) {
+    const notLoggedIn = { loggedIn: false, courseName: null };
+    let response;
+    try {
+      response = await fetchFn(USER_OPTION_PATH, { credentials: 'same-origin' });
+    } catch (e) {
+      // 通信エラー時は確認できないため未ログイン扱い
+      return notLoggedIn;
+    }
+    if (!response.ok || !isLoggedInUrl(response.url)) {
+      return notLoggedIn;
+    }
+    return { loggedIn: true, courseName: parseCourseName(parseHtml(await response.text())) };
   }
 
   /**
@@ -266,19 +281,23 @@
 
   /**
    * 全難易度の難易度別スコアページから、曲ごとのスコア一覧を取得する
-   * サーバーに負荷をかけないよう、1ページずつ順に取得する
+   * サーバーに負荷をかけないよう、同時に取得するのは1ページだけとする。
+   * 待ち時間を減らすため、取得し終えたページを解析する間に次のページの取得を始める
    * @param {Function} fetchFn fetch関数（テスト時に差し替え可能）
-   * @param {Function} onProgress 各ページの取得前に呼ばれる関数。
+   * @param {Function} onProgress 各ページの取得を待つ前に呼ばれる関数。
    *   引数は { name: 難易度名, index: 何ページ目か（1始まり）, total: ページ数 }
    * @param {object[]} diffs 取得する難易度（MUSIC_SCORE_DIFFS の要素。省略時は全難易度）
    * @returns {Promise<object[]>} 取得した難易度の曲情報の配列
    */
   async function fetchMusicScoreList(fetchFn = fetch, onProgress = () => {}, diffs = MUSIC_SCORE_DIFFS) {
+    const fetchPage = ({ diff }) => fetchHtml(`${MUSIC_SCORE_PATH}${diff}`, fetchFn);
     const result = [];
-    for (const [index, { diff, name }] of diffs.entries()) {
+    let nextHtml = diffs.length > 0 ? fetchPage(diffs[0]) : null;
+    for (const [index, { name }] of diffs.entries()) {
       onProgress({ name, index: index + 1, total: diffs.length });
-      const doc = await fetchDocument(`${MUSIC_SCORE_PATH}${diff}`, fetchFn);
-      result.push(...parseMusicScoreList(doc));
+      const html = await nextHtml;
+      nextHtml = index + 1 < diffs.length ? fetchPage(diffs[index + 1]) : null;
+      result.push(...parseMusicScoreList(parseHtml(html)));
     }
     return result;
   }
@@ -328,21 +347,57 @@
   }
 
   /**
+   * データ（配列）ごとに一度だけ索引を作り、以降は作った索引を使い回す
+   * 曲の数だけ検索を繰り返すため、毎回データ全体をたどらずに済むようにする
+   * @param {WeakMap<object[], Map>} cache 作った索引の保存先
+   * @param {object[]} list 索引を作るデータ
+   * @param {Function} build 索引（Map）を作る関数
+   * @returns {Map} 索引
+   */
+  function getIndex(cache, list, build) {
+    let index = cache.get(list);
+    if (!index) {
+      index = build(list);
+      cache.set(list, index);
+    }
+    return index;
+  }
+
+  // 譜面定数データの索引（musicKey → 譜面定数の候補の配列）
+  const scoreConstIndexCache = new WeakMap();
+
+  // レート値表の索引（10倍して整数にした譜面定数 → ☆1〜☆5 のレート値）
+  const rateTableIndexCache = new WeakMap();
+
+  /**
+   * 譜面定数データから、曲名・難易度・レベルを表すキーごとの譜面定数の候補の索引を作る
+   * @param {object[]} scoreConstList 譜面定数データ
+   * @returns {Map<string, number[]>} 索引（候補は重複なし・昇順）
+   */
+  function buildScoreConstIndex(scoreConstList) {
+    const sets = new Map();
+    scoreConstList.forEach((entry) => {
+      const key = musicKey(entry);
+      if (!sets.has(key)) {
+        sets.set(key, new Set());
+      }
+      sets.get(key).add(entry.const);
+    });
+    const index = new Map();
+    sets.forEach((consts, key) => index.set(key, [...consts].sort((a, b) => a - b)));
+    return index;
+  }
+
+  /**
    * 譜面定数データから、曲名・難易度・レベルが一致する譜面定数の候補を探す
    * @param {object[]} scoreConstList 譜面定数データ
    * @param {object} music 曲情報（title, difficulty, level）
    * @returns {number[]} 譜面定数の候補（重複なし・昇順。見つからない場合は空配列）
    */
   function findScoreConstCandidates(scoreConstList, music) {
-    const difficulty = music.difficulty.toUpperCase();
-    const consts = new Set(
-      scoreConstList
-        .filter((entry) => entry.title === music.title
-          && entry.difficulty.toUpperCase() === difficulty
-          && entry.level === music.level)
-        .map((entry) => entry.const),
-    );
-    return [...consts].sort((a, b) => a - b);
+    const index = getIndex(scoreConstIndexCache, scoreConstList, buildScoreConstIndex);
+    // 呼び出し元で書き換えられても索引に影響しないよう、複製して返す
+    return [...(index.get(musicKey(music)) ?? [])];
   }
 
   /**
@@ -412,8 +467,19 @@
       return 0;
     }
     // 小数の誤差を避けるため、譜面定数は10倍した整数で比較する
-    const entry = rateTable.find((row) => Math.round(row.const * 10) === Math.round(scoreConst * 10));
-    return entry ? entry.rate[stars - 1] : null;
+    const index = getIndex(rateTableIndexCache, rateTable, (table) => {
+      const map = new Map();
+      // 同じ譜面定数の行が複数ある場合は、先にある行を使う
+      table.forEach((row) => {
+        const key = Math.round(row.const * 10);
+        if (!map.has(key)) {
+          map.set(key, row.rate);
+        }
+      });
+      return map;
+    });
+    const rates = index.get(Math.round(scoreConst * 10));
+    return rates ? rates[stars - 1] : null;
   }
 
   /**
@@ -814,19 +880,16 @@
       previousResult.remove();
     }
 
-    showProgress('login');
-    if (!(await checkLoggedIn())) {
-      alertWithoutProgress('オンゲキNETにログインしてから実行してください。');
-      return;
-    }
+    // 譜面定数データ等はオンゲキNETとは別のサーバーにあるため、ログイン確認などと並行して先に取得を始める。
+    // 途中で終了した場合に未処理のエラーとならないよう、エラーは使う時点で扱う
+    const rateDataPromise = fetchRateData();
+    rateDataPromise.catch(() => {});
 
-    // プラチナスコアのページはオンゲキプレミアムコースでないと見られないため、加入を確認する
-    showProgress('course');
-    let courseName;
-    try {
-      courseName = await fetchCourseName();
-    } catch (e) {
-      alertWithoutProgress(`コースの確認に失敗しました。\n${e.message}`);
+    // プラチナスコアのページはオンゲキプレミアムコースでないと見られないため、ログインと合わせて加入を確認する
+    showProgress('account');
+    const { loggedIn, courseName } = await fetchAccountStatus();
+    if (!loggedIn) {
+      alertWithoutProgress('オンゲキNETにログインしてから実行してください。');
       return;
     }
     if (!isPremiumCourse(courseName)) {
@@ -839,7 +902,7 @@
     let rateData;
     try {
       showProgress('rating');
-      [platinumMusic, rateData] = await Promise.all([fetchRatingTargetMusic(), fetchRateData()]);
+      [platinumMusic, rateData] = await Promise.all([fetchRatingTargetMusic(), rateDataPromise]);
     } catch (e) {
       alertWithoutProgress(`データの取得に失敗しました。\n${e.message}`);
       return;
@@ -915,12 +978,12 @@
     module.exports = {
       isOngekiNet,
       isLoggedInUrl,
-      checkLoggedIn,
       parseNumber,
+      fetchHtml,
       fetchDocument,
       parseCourseName,
       isPremiumCourse,
-      fetchCourseName,
+      fetchAccountStatus,
       parseMusicBlock,
       parseRatingTargetMusic,
       fetchRatingTargetMusic,

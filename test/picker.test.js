@@ -7,12 +7,12 @@ const { JSDOM } = require('jsdom');
 const {
   isOngekiNet,
   isLoggedInUrl,
-  checkLoggedIn,
   parseNumber,
+  fetchHtml,
   fetchDocument,
   parseCourseName,
   isPremiumCourse,
-  fetchCourseName,
+  fetchAccountStatus,
   parseRatingTargetMusic,
   fetchRatingTargetMusic,
   fetchJson,
@@ -73,26 +73,6 @@ function createMockFetch(response) {
   return async () => response;
 }
 
-test('ホームページを取得できればログイン済みとなる', async () => {
-  const fetchFn = createMockFetch({ ok: true, url: 'https://ongeki-net.com/ongeki-mobile/home/' });
-  assert.strictEqual(await checkLoggedIn(fetchFn), true);
-});
-
-test('ログインページへリダイレクトされた場合は未ログインとなる', async () => {
-  const fetchFn = createMockFetch({ ok: true, url: 'https://ongeki-net.com/ongeki-mobile/' });
-  assert.strictEqual(await checkLoggedIn(fetchFn), false);
-});
-
-test('エラーステータスの場合は未ログインとなる', async () => {
-  const fetchFn = createMockFetch({ ok: false, url: 'https://ongeki-net.com/ongeki-mobile/home/' });
-  assert.strictEqual(await checkLoggedIn(fetchFn), false);
-});
-
-test('通信エラーの場合は未ログインとなる', async () => {
-  const fetchFn = async () => { throw new Error('network error'); };
-  assert.strictEqual(await checkLoggedIn(fetchFn), false);
-});
-
 // ユーザー設定ページのテスト用HTML（コース表示部分のみ）
 const USER_OPTION_HTML = fs.readFileSync(path.join(__dirname, 'fixtures', 'userOption.html'), 'utf8');
 
@@ -122,19 +102,30 @@ test('オンゲキプレミアムコースかどうかを判定する', () => {
   assert.strictEqual(isPremiumCourse(null), false);
 });
 
-test('ユーザー設定ページを取得してコース名を返す', async () => {
+test('ユーザー設定ページを取得して、ログイン済みであることとコース名を返す', async () => {
   const requested = [];
   const fetchFn = async (url) => {
     requested.push(url);
-    return { ok: true, text: async () => USER_OPTION_HTML };
+    return { ok: true, url: 'https://ongeki-net.com/ongeki-mobile/home/userOption/', text: async () => USER_OPTION_HTML };
   };
-  assert.strictEqual(await fetchCourseName(fetchFn), 'オンゲキプレミアムコース');
+  assert.deepStrictEqual(await fetchAccountStatus(fetchFn), { loggedIn: true, courseName: 'オンゲキプレミアムコース' });
+  // ログイン確認とコース確認を1回の取得で済ませる
   assert.deepStrictEqual(requested, ['/ongeki-mobile/home/userOption/']);
 });
 
-test('ユーザー設定ページの取得に失敗した場合はエラーになる', async () => {
-  const fetchFn = createMockFetch({ ok: false, status: 500 });
-  await assert.rejects(fetchCourseName(fetchFn), /ステータス: 500/);
+test('ログインページへリダイレクトされた場合は未ログインとなる', async () => {
+  const fetchFn = createMockFetch({ ok: true, url: 'https://ongeki-net.com/ongeki-mobile/', text: async () => '' });
+  assert.deepStrictEqual(await fetchAccountStatus(fetchFn), { loggedIn: false, courseName: null });
+});
+
+test('エラーステータスの場合は未ログインとなる', async () => {
+  const fetchFn = createMockFetch({ ok: false, status: 500, url: 'https://ongeki-net.com/ongeki-mobile/home/userOption/' });
+  assert.deepStrictEqual(await fetchAccountStatus(fetchFn), { loggedIn: false, courseName: null });
+});
+
+test('通信エラーの場合は未ログインとなる', async () => {
+  const fetchFn = async () => { throw new Error('network error'); };
+  assert.deepStrictEqual(await fetchAccountStatus(fetchFn), { loggedIn: false, courseName: null });
 });
 
 test('カンマ区切りの数値文字列を数値に変換する', () => {
@@ -279,6 +270,9 @@ test('曲名・難易度・レベルが一致する譜面定数の候補を探�
   assert.deepStrictEqual(findScoreConstCandidates(SCORE_CONST_LIST, { title: '同名曲', difficulty: 'EXPERT', level: '11+' }), [11.7, 11.9]);
   assert.deepStrictEqual(findScoreConstCandidates(SCORE_CONST_LIST, { title: '同名曲', difficulty: 'BASIC', level: '2' }), [2.0]);
   assert.deepStrictEqual(findScoreConstCandidates(SCORE_CONST_LIST, { title: '未登録曲', difficulty: 'MASTER', level: '14' }), []);
+  // 返した配列を書き換えても、次の検索結果には影響しない
+  findScoreConstCandidates(SCORE_CONST_LIST, { title: '同名曲', difficulty: 'EXPERT', level: '11+' }).push(99);
+  assert.deepStrictEqual(findScoreConstCandidates(SCORE_CONST_LIST, { title: '同名曲', difficulty: 'expert', level: '11+' }), [11.7, 11.9]);
 });
 
 test('レベル表記から取りうる譜面定数を求める', () => {
@@ -501,6 +495,41 @@ test('難易度別スコアページを取得するたびに進捗を知らせ�
     { name: 'MASTER', index: 4, total: 5 },
     { name: 'LUNATIC', index: 5, total: 5 },
   ]);
+});
+
+test('同時に取得するスコアページは1ページだけとし、解析の前に次のページの取得を始める', async () => {
+  const events = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const fetchFn = async (requestPath) => {
+    const diff = requestPath.split('diff=')[1];
+    events.push(`fetch:${diff}`);
+    inFlight += 1;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return {
+      ok: true,
+      text: async () => {
+        inFlight -= 1;
+        return MUSIC_SCORE_HTML;
+      },
+    };
+  };
+  const originalDOMParser = globalThis.DOMParser;
+  globalThis.DOMParser = class extends originalDOMParser {
+    parseFromString(...args) {
+      events.push('parse');
+      return super.parseFromString(...args);
+    }
+  };
+  try {
+    const result = await fetchMusicScoreList(fetchFn, () => {}, [{ diff: 3, name: 'MASTER' }, { diff: 10, name: 'LUNATIC' }]);
+    assert.strictEqual(result.length, 6);
+  } finally {
+    globalThis.DOMParser = originalDOMParser;
+  }
+  assert.strictEqual(maxInFlight, 1);
+  assert.deepStrictEqual(events, ['fetch:3', 'fetch:10', 'parse', 'parse']);
 });
 
 test('難易度別スコアページの取得に失敗した場合はエラーになる', async () => {
@@ -728,16 +757,15 @@ test('進捗パネルに処理の一覧を、完了・進行中・未着手が�
     const readRows = () => [...document.querySelectorAll('#ongeki-pscore-picker-progress tr')]
       .map((row) => [row.dataset.status, ...[...row.querySelectorAll('td')].map((cell) => cell.textContent)]);
 
-    showProgress('login');
-    assert.deepStrictEqual(readRows()[0], ['current', '▶ 進行中', 'オンゲキNETへのログイン確認']);
+    showProgress('account');
+    assert.deepStrictEqual(readRows()[0], ['current', '▶ 進行中', 'オンゲキNETへのログインとオンゲキプレミアムコース加入の確認']);
     assert.ok(readRows().slice(1).every(([status]) => status === 'pending'));
 
     showProgress('score:EXPERT');
     // パネルは1つだけで、一覧が置き換わる
     assert.strictEqual(document.querySelectorAll('#ongeki-pscore-picker-progress').length, 1);
     assert.deepStrictEqual(readRows(), [
-      ['done', '✔ 完了', 'オンゲキNETへのログイン確認'],
-      ['done', '✔ 完了', 'オンゲキプレミアムコースの加入確認'],
+      ['done', '✔ 完了', 'オンゲキNETへのログインとオンゲキプレミアムコース加入の確認'],
       ['done', '✔ 完了', 'プラチナスコア枠の曲と譜面定数データの取得'],
       ['done', '✔ 完了', 'BASIC のスコア取得'],
       ['done', '✔ 完了', 'ADVANCED のスコア取得'],
@@ -749,7 +777,7 @@ test('進捗パネルに処理の一覧を、完了・進行中・未着手が�
 
     // 存在しない処理を指定しても表示は変わらない
     showProgress('unknown');
-    assert.strictEqual(readRows()[5][0], 'current');
+    assert.strictEqual(readRows()[4][0], 'current');
   } finally {
     globalThis.document = originalDocument;
   }
@@ -802,8 +830,7 @@ test('取得を省いた処理は進捗パネルにスキップと表示する',
     const rows = [...document.querySelectorAll('#ongeki-pscore-picker-progress tr')]
       .map((row) => [row.dataset.status, ...[...row.querySelectorAll('td')].map((cell) => cell.textContent)]);
     assert.deepStrictEqual(rows, [
-      ['done', '✔ 完了', 'オンゲキNETへのログイン確認'],
-      ['done', '✔ 完了', 'オンゲキプレミアムコースの加入確認'],
+      ['done', '✔ 完了', 'オンゲキNETへのログインとオンゲキプレミアムコース加入の確認'],
       ['done', '✔ 完了', 'プラチナスコア枠の曲と譜面定数データの取得'],
       ['skipped', '－ スキップ', 'BASIC のスコア取得'],
       ['skipped', '－ スキップ', 'ADVANCED のスコア取得'],
