@@ -614,25 +614,25 @@
 
     const table = create('table', undefined, 'border-collapse:collapse;margin-top:8px;');
     const header = create('tr');
-    ['#', '曲名', '難易度', '譜面定数', '現在', '目標', '必要Pスコア', '合計値'].forEach((label) => {
+    ['#', '曲名', '難易度', 'レベル', '譜面定数', '現在', '目標', '必要Pスコア', 'レート'].forEach((label) => {
       header.appendChild(create('th', label, `${cellStyle}background:#eee;`));
     });
     table.appendChild(header);
 
     candidates.forEach((music, index) => {
       const row = create('tr');
-      const constText = music.constSource === 'estimated'
-        ? `${music.const.toFixed(1)}?（Lv${music.level}）`
-        : `${music.const.toFixed(1)}（Lv${music.level}）`;
       [
         String(index + 1),
         music.title,
         music.difficulty,
-        constText,
+        music.level,
+        // 推測値には「?」を付ける
+        `${music.const.toFixed(1)}${music.constSource === 'estimated' ? '?' : ''}`,
         `☆${music.stars} ${music.platinumScore.toLocaleString()} / ${music.platinumMaxScore.toLocaleString()}`,
         `☆${music.targetStars} ${music.requiredScore.toLocaleString()}`,
         `+${music.scoreGap.toLocaleString()}`,
-        `+${music.rateGain.toFixed(3)}`,
+        // 到達時の曲のレート値と、枠の合計値の上昇量
+        `${music.targetRate.toFixed(3)} (+${music.rateGain.toFixed(3)})`,
       ].forEach((text, column) => {
         // 曲名は長いため折り返しを許可する
         row.appendChild(create('td', text, column === 1 ? cellStyle.replace('white-space:nowrap;', '') : cellStyle));

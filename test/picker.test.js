@@ -624,8 +624,8 @@ test('候補曲の一覧をパネルに表示し、閉じるボタンで消せ�
     assert.strictEqual(panels.length, 1);
     const rows = [...panels[0].querySelectorAll('tr')].slice(1)
       .map((row) => [...row.querySelectorAll('td')].map((cell) => cell.textContent));
-    assert.deepStrictEqual(rows[0], ['1', '候補2', 'EXPERT', '13.5（Lv13）', '☆4 979 / 1,000', '☆5 980', '+1', '+0.111']);
-    assert.strictEqual(rows[2][3], '13.7?（Lv13+）');
+    assert.deepStrictEqual(rows[0], ['1', '候補2', 'EXPERT', '13', '13.5', '☆4 979 / 1,000', '☆5 980', '+1', '0.911 (+0.111)']);
+    assert.deepStrictEqual(rows[2].slice(3, 5), ['13+', '13.7?']);
     assert.strictEqual(rows.length, 4);
     assert.ok(panels[0].textContent.includes('枠の下限レート: 0.800'));
     assert.ok(panels[0].textContent.includes('※ 補足'));
