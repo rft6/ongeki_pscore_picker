@@ -21,6 +21,14 @@ const {
   estimateScoreConst,
   findPlatinumRate,
   calcPlatinumRates,
+  parseMusicScoreList,
+  fetchMusicScoreList,
+  calcLowerRate,
+  calcRequiredScore,
+  resolveScoreConst,
+  calcPlatinumTarget,
+  pickCandidates,
+  showCandidates,
 } = require('../js/picker.js');
 
 // ブラウザのDOMParserをjsdomで代用する
@@ -377,4 +385,230 @@ test('譜面定数データとレート値表を取得する', async () => {
   ]);
   assert.strictEqual(result.scoreConstList, SCORE_CONST_LIST);
   assert.strictEqual(result.rateTable, RATE_TABLE);
+});
+
+// 難易度別スコアページのテスト用HTML（曲名・スコアは架空）
+const MUSIC_SCORE_HTML = fs.readFileSync(path.join(__dirname, 'fixtures', 'musicScoreLevel.html'), 'utf8');
+
+test('難易度別スコアページから曲ごとのスコア一覧を取り出す', () => {
+  const doc = new DOMParser().parseFromString(MUSIC_SCORE_HTML, 'text/html');
+  const result = parseMusicScoreList(doc);
+
+  // 「詳細」ボタンは含まれず、未プレイの曲はプラチナスコアが null になる
+  assert.deepStrictEqual(result, [
+    { title: 'スコア曲1', difficulty: 'EXPERT', level: '13', idx: 'idx_score_1', platinumScore: 1999, platinumMaxScore: 2040 },
+    { title: 'スコア曲2', difficulty: 'EXPERT', level: '13+', idx: 'idx_score_2', platinumScore: 0, platinumMaxScore: 1266 },
+    { title: '未プレイ曲', difficulty: 'EXPERT', level: '13', idx: 'idx_score_3', platinumScore: null, platinumMaxScore: null },
+  ]);
+});
+
+test('全難易度の難易度別スコアページを順に取得してスコア一覧を返す', async () => {
+  const requestedPaths = [];
+  const fetchFn = async (requestPath) => {
+    requestedPaths.push(requestPath);
+    return { ok: true, text: async () => MUSIC_SCORE_HTML };
+  };
+  const result = await fetchMusicScoreList(fetchFn);
+  assert.deepStrictEqual(requestedPaths, [0, 1, 2, 3, 10].map(
+    (diff) => `/ongeki-mobile/record/musicScoreLevel/search/?version=99&diff=${diff}`,
+  ));
+  assert.strictEqual(result.length, 15);
+});
+
+test('難易度別スコアページの取得に失敗した場合はエラーになる', async () => {
+  const fetchFn = createMockFetch({ ok: false, status: 503 });
+  await assert.rejects(fetchMusicScoreList(fetchFn), /ステータス: 503/);
+});
+
+/**
+ * 上限曲数（50曲）まで埋まったプラチナスコア枠を作成する
+ * 指定した曲の後ろを、レート値 0.95 の曲で埋める
+ * @param {object[]} musicList 枠に入れる曲
+ */
+function fillPlatinumSection(musicList) {
+  const fillers = Array.from({ length: 50 - musicList.length }, (_, i) => (
+    { title: `埋め曲${i}`, difficulty: 'MASTER', level: '14', rate: 0.95 }));
+  return [...musicList, ...fillers];
+}
+
+test('プラチナスコア枠の下限のレート値は、レートを計算できた曲の最小値とする', () => {
+  assert.strictEqual(calcLowerRate(fillPlatinumSection([{ rate: 0.966 }, { rate: null }, { rate: 0.884 }, { rate: 0.924 }])), 0.884);
+  assert.strictEqual(calcLowerRate(Array.from({ length: 50 }, () => ({ rate: null }))), null);
+});
+
+test('プラチナスコア枠が50曲まで埋まっていない場合、下限のレート値は 0 とする', () => {
+  assert.strictEqual(calcLowerRate(Array.from({ length: 49 }, () => ({ rate: 0.95 }))), 0);
+  assert.strictEqual(calcLowerRate([]), 0);
+});
+
+test('☆の数になるために必要なプラチナスコアを求める', () => {
+  assert.strictEqual(calcRequiredScore(1000, 1), 940);
+  assert.strictEqual(calcRequiredScore(1000, 5), 980);
+  // 端数は切り上げる（2,040 × 98% = 1,999.2）
+  assert.strictEqual(calcRequiredScore(2040, 5), 2000);
+  assert.strictEqual(calcRequiredScore(3038, 5), 2978);
+  // 求めたスコアでちょうど☆の数が上がる
+  assert.strictEqual(calcPlatinumStars(calcRequiredScore(2040, 5), 2040), 5);
+  assert.strictEqual(calcPlatinumStars(calcRequiredScore(2040, 5) - 1, 2040), 4);
+});
+
+test('候補を探す曲の譜面定数を決める', () => {
+  assert.deepStrictEqual(
+    resolveScoreConst(SCORE_CONST_LIST, RATE_TABLE, { title: 'テスト曲3', difficulty: 'EXPERT', level: '13' }),
+    { scoreConst: 13.5, constSource: 'data' },
+  );
+  // 1つに決まらない場合は候補の中で最も低い譜面定数とする
+  assert.deepStrictEqual(
+    resolveScoreConst(SCORE_CONST_LIST, RATE_TABLE, { title: '同名曲', difficulty: 'EXPERT', level: '11+' }),
+    { scoreConst: 11.7, constSource: 'estimated' },
+  );
+  // 譜面定数データに無い場合はレベル表記の範囲で最も低い譜面定数とする
+  assert.deepStrictEqual(
+    resolveScoreConst(SCORE_CONST_LIST, RATE_TABLE, { title: '未登録曲', difficulty: 'MASTER', level: '13+' }),
+    { scoreConst: 13.7, constSource: 'estimated' },
+  );
+  assert.strictEqual(resolveScoreConst(SCORE_CONST_LIST, RATE_TABLE, { title: '未登録曲', difficulty: 'MASTER', level: '' }), null);
+});
+
+test('枠の下限を超えるために必要な☆の数とプラチナスコアを求める', () => {
+  // 13.0 ☆4（0.676）→ ☆5（0.845）で下限 0.8 を超える
+  assert.deepStrictEqual(
+    calcPlatinumTarget({ platinumScore: 1999, platinumMaxScore: 2040 }, 13.0, RATE_TABLE, 0.8),
+    { targetStars: 5, targetRate: 0.845, requiredScore: 2000, scoreGap: 1, rateGain: 0.045 },
+  );
+  // 14.0 ☆0 → ☆3（0.588）では足りず、☆4（0.784）で下限 0.7 を超える
+  assert.deepStrictEqual(
+    calcPlatinumTarget({ platinumScore: 900, platinumMaxScore: 1000 }, 14.0, RATE_TABLE, 0.7),
+    { targetStars: 4, targetRate: 0.784, requiredScore: 970, scoreGap: 70, rateGain: 0.084 },
+  );
+});
+
+test('枠の下限を超えられない・既に超えている・スコアが無い曲は対象外とする', () => {
+  // ☆5（0.845）でも下限と同じで、合計値は増えない
+  assert.strictEqual(calcPlatinumTarget({ platinumScore: 1999, platinumMaxScore: 2040 }, 13.0, RATE_TABLE, 0.845), null);
+  // 現在のレート値（0.911）で既に下限を超えている
+  assert.strictEqual(calcPlatinumTarget({ platinumScore: 990, platinumMaxScore: 1000 }, 13.5, RATE_TABLE, 0.9), null);
+  // 未プレイ
+  assert.strictEqual(calcPlatinumTarget({ platinumScore: null, platinumMaxScore: null }, 13.5, RATE_TABLE, 0.8), null);
+});
+
+// 候補曲のテスト用の譜面定数データ（曲名は架空）
+const CANDIDATE_SCORE_CONST_LIST = [
+  { title: '候補1', difficulty: 'Expert', level: '13', const: 13.0 },
+  { title: '候補2', difficulty: 'Expert', level: '13', const: 13.5 },
+  { title: '候補3', difficulty: 'Expert', level: '14', const: 14.0 },
+  { title: '枠内曲', difficulty: 'Expert', level: '13', const: 13.6 },
+];
+
+/**
+ * テスト用の難易度別スコアページの曲情報を作成する
+ * @param {string} title 曲名
+ * @param {string} level レベル表記
+ * @param {number|null} score プラチナスコア（理論値は 1,000）
+ */
+function createScoreMusic(title, level, score) {
+  return { title, difficulty: 'EXPERT', level, idx: `idx_${title}`, platinumScore: score, platinumMaxScore: score === null ? null : 1000 };
+}
+
+// 候補曲のテスト用の全難易度の曲情報
+const CANDIDATE_SCORE_LIST = [
+  createScoreMusic('候補1', '13', 979), // ☆4 → ☆5（0.845）: +1、合計 +0.045
+  createScoreMusic('候補2', '13', 979), // ☆4 → ☆5（0.911）: +1、合計 +0.111
+  createScoreMusic('候補3', '14', 900), // ☆0 → ☆5（0.98）: +80、合計 +0.18
+  createScoreMusic('枠内曲', '13', 979), // 枠内の曲のため対象外
+  createScoreMusic('未登録曲', '13+', 975), // 13.7 と推測 ☆4 → ☆5（0.938）: +5、合計 +0.138
+  createScoreMusic('未プレイ曲', '14', null), // 未プレイのため対象外
+];
+
+// 候補曲のテスト用のプラチナスコア枠（下限 0.8）
+const CANDIDATE_RATED_MUSIC = fillPlatinumSection([
+  { title: '枠内曲', difficulty: 'EXPERT', level: '13', rate: 0.924 },
+  { title: '枠内の推測不可曲', difficulty: 'EXPERT', level: '14', rate: null },
+  { title: '枠内の下限曲', difficulty: 'MASTER', level: '12+', rate: 0.8 },
+]);
+
+test('枠の合計値を増やせる曲を、必要なプラチナスコアが少ない順に求める', () => {
+  const { lowerRate, candidates } = pickCandidates(
+    CANDIDATE_SCORE_LIST, CANDIDATE_RATED_MUSIC, CANDIDATE_SCORE_CONST_LIST, RATE_TABLE,
+  );
+  assert.strictEqual(lowerRate, 0.8);
+  // 必要なプラチナスコアが同じ場合は、合計値の上昇量が大きい順
+  assert.deepStrictEqual(
+    candidates.map(({ title, const: scoreConst, constSource, stars, targetStars, scoreGap, rateGain }) => (
+      { title, const: scoreConst, constSource, stars, targetStars, scoreGap, rateGain })),
+    [
+      { title: '候補2', const: 13.5, constSource: 'data', stars: 4, targetStars: 5, scoreGap: 1, rateGain: 0.111 },
+      { title: '候補1', const: 13.0, constSource: 'data', stars: 4, targetStars: 5, scoreGap: 1, rateGain: 0.045 },
+      { title: '未登録曲', const: 13.7, constSource: 'estimated', stars: 4, targetStars: 5, scoreGap: 5, rateGain: 0.138 },
+      { title: '候補3', const: 14.0, constSource: 'data', stars: 0, targetStars: 5, scoreGap: 80, rateGain: 0.18 },
+    ],
+  );
+});
+
+test('候補曲は指定した件数までに絞る', () => {
+  const { candidates } = pickCandidates(
+    CANDIDATE_SCORE_LIST, CANDIDATE_RATED_MUSIC, CANDIDATE_SCORE_CONST_LIST, RATE_TABLE, 2,
+  );
+  assert.deepStrictEqual(candidates.map((music) => music.title), ['候補2', '候補1']);
+});
+
+test('プラチナスコア枠が埋まっていない場合は、☆1以上にすれば合計値を増やせる', () => {
+  const { lowerRate, candidates } = pickCandidates(
+    [createScoreMusic('候補3', '14', 900)], [], CANDIDATE_SCORE_CONST_LIST, RATE_TABLE,
+  );
+  assert.strictEqual(lowerRate, 0);
+  // ☆0 → ☆1（0.196）: +40
+  assert.deepStrictEqual(
+    candidates.map(({ title, targetStars, requiredScore, scoreGap, rateGain }) => ({ title, targetStars, requiredScore, scoreGap, rateGain })),
+    [{ title: '候補3', targetStars: 1, requiredScore: 940, scoreGap: 40, rateGain: 0.196 }],
+  );
+});
+
+test('プラチナスコア枠のレートを計算できない場合は候補曲を求めない', () => {
+  const result = pickCandidates(
+    CANDIDATE_SCORE_LIST,
+    Array.from({ length: 50 }, (_, i) => ({ title: `曲${i}`, difficulty: 'MASTER', level: '14', rate: null })),
+    CANDIDATE_SCORE_CONST_LIST,
+    RATE_TABLE,
+  );
+  assert.deepStrictEqual(result, { lowerRate: null, candidates: [] });
+});
+
+test('候補曲の一覧をパネルに表示し、閉じるボタンで消せる', () => {
+  const originalDocument = globalThis.document;
+  globalThis.document = new JSDOM('<!DOCTYPE html><body></body>').window.document;
+  try {
+    const { lowerRate, candidates } = pickCandidates(
+      CANDIDATE_SCORE_LIST, CANDIDATE_RATED_MUSIC, CANDIDATE_SCORE_CONST_LIST, RATE_TABLE,
+    );
+    showCandidates(lowerRate, candidates, ['補足']);
+    // 再実行しても1つだけ表示される
+    showCandidates(lowerRate, candidates, ['補足']);
+
+    const panels = document.querySelectorAll('#ongeki-pscore-picker-result');
+    assert.strictEqual(panels.length, 1);
+    const rows = [...panels[0].querySelectorAll('tr')].slice(1)
+      .map((row) => [...row.querySelectorAll('td')].map((cell) => cell.textContent));
+    assert.deepStrictEqual(rows[0], ['1', '候補2', 'EXPERT', '13.5（Lv13）', '☆4 979 / 1,000', '☆5 980', '+1', '+0.111']);
+    assert.strictEqual(rows[2][3], '13.7?（Lv13+）');
+    assert.strictEqual(rows.length, 4);
+    assert.ok(panels[0].textContent.includes('枠の下限レート: 0.800'));
+    assert.ok(panels[0].textContent.includes('※ 補足'));
+
+    panels[0].querySelector('button').click();
+    assert.strictEqual(document.getElementById('ongeki-pscore-picker-result'), null);
+  } finally {
+    globalThis.document = originalDocument;
+  }
+});
+
+test('候補曲が無い場合はその旨を表示する', () => {
+  const originalDocument = globalThis.document;
+  globalThis.document = new JSDOM('<!DOCTYPE html><body></body>').window.document;
+  try {
+    showCandidates(0.8, [], []);
+    assert.ok(document.getElementById('ongeki-pscore-picker-result').textContent.includes('見つかりませんでした'));
+  } finally {
+    globalThis.document = originalDocument;
+  }
 });

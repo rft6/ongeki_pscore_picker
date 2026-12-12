@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<!-- 難易度別スコアページの構造を再現したテスト用HTML（曲名・スコアは架空） -->
+<html>
+<body>
+	<div class="container3">
+		<div class="container2 p_5">
+			<table class="t_r f_12">
+				<tr>
+					<td rowspan="2" class="t_l w_212"><span class="f_15 black">LEVEL 13</span><br/>(2/3)</td>
+				</tr>
+			</table>
+			<!-- 曲ブロックではない「詳細」ボタン（無視される） -->
+			<div id="levelCtrl1" class="basic_btn p_3 f_13" onclick="levelCtrl('1');">
+				詳細 <img src="https://ongeki-net.com/ongeki-mobile/img/back_select.png"/>
+			</div>
+		</div>
+		<div id="level1" class="levelDetail" style="display:none">
+			<div class="basic_btn expert_score_back m_10 p_5 t_l">
+				<form action="https://ongeki-net.com/ongeki-mobile/record/musicDetail/" method="get" accept-charset="utf-8">
+					<div>
+						<div class="score_level_base f_r">
+							<img src="https://ongeki-net.com/ongeki-mobile/img/music_level_label.png" />
+							<div class="score_level t_c">13</div>
+						</div>
+						<img src="https://ongeki-net.com/ongeki-mobile/img/diff_expert.png">
+						<div class="music_label p_5 break">スコア曲1</div>
+					</div>
+					<div class='f_e_sb'>
+						<table class="score_table expert_score_table w_170 t_r">
+							<tr>
+								<th class="score_label expert_score_label">PLATINUM HIGH SCORE</th>
+							</tr>
+							<tr>
+								<td class="score_value expert_score_value platinum_score_block">
+									<div class="platinum_high_score_star_block">
+										<div class="platinum_score_star_block_s"></div>
+									</div>
+									<div class="t_r platinum_high_score_text_block">1,999 / 2,040</div>
+								</td>
+							</tr>
+						</table>
+					</div>
+					<input type="hidden" name="idx" value="idx_score_1" />
+				</form>
+			</div>
+			<div class="basic_btn expert_score_back m_10 p_5 t_l">
+				<form action="https://ongeki-net.com/ongeki-mobile/record/musicDetail/" method="get" accept-charset="utf-8">
+					<div>
+						<div class="score_level_base f_r">
+							<img src="https://ongeki-net.com/ongeki-mobile/img/music_level_label.png" />
+							<div class="score_level t_c">13+</div>
+						</div>
+						<img src="https://ongeki-net.com/ongeki-mobile/img/diff_expert.png">
+						<div class="music_label p_5 break">スコア曲2</div>
+					</div>
+					<div class='f_e_sb'>
+						<table class="score_table expert_score_table w_170 t_r">
+							<tr>
+								<th class="score_label expert_score_label">PLATINUM HIGH SCORE</th>
+							</tr>
+							<tr>
+								<td class="score_value expert_score_value platinum_score_block">
+									<div class="t_r platinum_high_score_text_block">0 / 1,266</div>
+								</td>
+							</tr>
+						</table>
+					</div>
+					<input type="hidden" name="idx" value="idx_score_2" />
+				</form>
+			</div>
+			<!-- 未プレイの曲（プラチナスコアの表示が無い） -->
+			<div class="basic_btn expert_score_back m_10 p_5 t_l">
+				<form action="https://ongeki-net.com/ongeki-mobile/record/musicDetail/" method="get" accept-charset="utf-8">
+					<div>
+						<div class="score_level_base f_r">
+							<img src="https://ongeki-net.com/ongeki-mobile/img/music_level_label.png" />
+							<div class="score_level t_c">13</div>
+						</div>
+						<img src="https://ongeki-net.com/ongeki-mobile/img/diff_expert.png">
+						<div class="music_label p_5 break">未プレイ曲</div>
+					</div>
+					<input type="hidden" name="idx" value="idx_score_3" />
+				</form>
+			</div>
+		</div>
+	</div>
+</body>
+</html>

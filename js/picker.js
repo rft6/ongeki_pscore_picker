@@ -40,6 +40,21 @@
   // プラチナスコアの ☆ の最大数
   const PLATINUM_STAR_MAX = 5;
 
+  // プラチナスコア枠の上限曲数
+  const PLATINUM_SECTION_SIZE = 50;
+
+  // 難易度別スコアページのパス（末尾に難易度の番号を付ける）
+  const MUSIC_SCORE_PATH = '/ongeki-mobile/record/musicScoreLevel/search/?version=99&diff=';
+
+  // 難易度別スコアページの難易度の番号（BASIC, ADVANCED, EXPERT, MASTER, LUNATIC）
+  const MUSIC_SCORE_DIFFS = [0, 1, 2, 3, 10];
+
+  // 表示する候補曲の件数
+  const CANDIDATE_LIMIT = 10;
+
+  // 候補曲の表示パネルの要素ID
+  const RESULT_PANEL_ID = 'ongeki-pscore-picker-result';
+
   /**
    * 指定したホスト名がオンゲキNETかどうかを判定する
    * @param {string} hostname 判定するホスト名
@@ -122,7 +137,9 @@
     const idxInput = block.querySelector('input[name="idx"]');
 
     // プラチナスコアは「現在値 / 理論値」形式
-    const [score, max] = getText('.platinum_score_text_block').split('/');
+    // レート対象曲ページは .platinum_score_text_block、難易度別スコアページは .platinum_high_score_text_block
+    // 未プレイの曲は要素が無いため、現在値・理論値とも null になる
+    const [score, max] = getText('.platinum_score_text_block, .platinum_high_score_text_block').split('/');
 
     return {
       title: getText('.music_label'),
@@ -165,6 +182,33 @@
   async function fetchRatingTargetMusic(fetchFn = fetch) {
     const doc = await fetchDocument(RATING_TARGET_PATH, fetchFn);
     return parseRatingTargetMusic(doc);
+  }
+
+  /**
+   * 難易度別スコアページのドキュメントから、曲ごとのスコア一覧を取り出す
+   * @param {Document} doc 難易度別スコアページのドキュメント
+   * @returns {object[]} 曲情報の配列（未プレイの曲はプラチナスコアが null）
+   */
+  function parseMusicScoreList(doc) {
+    // div.basic_btn には「詳細」ボタンも含まれるため、曲名を持つものだけを曲ブロックとする
+    return [...doc.querySelectorAll('div.basic_btn')]
+      .filter((block) => block.querySelector('.music_label') !== null)
+      .map(parseMusicBlock);
+  }
+
+  /**
+   * 全難易度の難易度別スコアページから、曲ごとのスコア一覧を取得する
+   * サーバーに負荷をかけないよう、1ページずつ順に取得する
+   * @param {Function} fetchFn fetch関数（テスト時に差し替え可能）
+   * @returns {Promise<object[]>} 全難易度の曲情報の配列
+   */
+  async function fetchMusicScoreList(fetchFn = fetch) {
+    const result = [];
+    for (const diff of MUSIC_SCORE_DIFFS) {
+      const doc = await fetchDocument(`${MUSIC_SCORE_PATH}${diff}`, fetchFn);
+      result.push(...parseMusicScoreList(doc));
+    }
+    return result;
   }
 
   /**
@@ -364,6 +408,215 @@
   }
 
   /**
+   * プラチナスコア枠の下限のレート値（枠内で最も低いレート値）を求める
+   * 枠が上限曲数まで埋まっていない場合は、どの曲を加えても合計値が増えるため 0 とする。
+   * 埋まっている場合は、レートを計算できなかった曲を除いて求める
+   * @param {object[]} ratedMusic calcPlatinumRates の結果
+   * @returns {number|null} 下限のレート値（レートを計算できた曲が無い場合は null）
+   */
+  function calcLowerRate(ratedMusic) {
+    if (ratedMusic.length < PLATINUM_SECTION_SIZE) {
+      return 0;
+    }
+    const rates = ratedMusic.map((music) => music.rate).filter((rate) => rate !== null);
+    return rates.length > 0 ? Math.min(...rates) : null;
+  }
+
+  /**
+   * 指定した☆の数になるために必要なプラチナスコアを求める
+   * ☆k になるのは、プラチナスコア率が (94 + k - 1)% 以上のとき
+   * @param {number} maxScore プラチナスコアの理論値
+   * @param {number} stars ☆の数（1〜5）
+   * @returns {number} 必要なプラチナスコア
+   */
+  function calcRequiredScore(maxScore, stars) {
+    return Math.ceil(((PLATINUM_STAR_MIN_PERCENT - 1 + stars) * maxScore) / 100);
+  }
+
+  /**
+   * 譜面ごとの曲・難易度・レベルを表すキーを作る
+   * @param {object} music 曲情報（title, difficulty, level）
+   * @returns {string} キー
+   */
+  function musicKey(music) {
+    return [music.title, music.difficulty.toUpperCase(), music.level].join('\t');
+  }
+
+  /**
+   * 候補を探す曲の譜面定数を決める
+   * 譜面定数データで1つに決まらない場合は、レートを高く見積もらないよう候補の中で最も低い譜面定数とする
+   * @param {object[]} scoreConstList 譜面定数データ
+   * @param {object[]} rateTable プラチナスコアのレート値表
+   * @param {object} music 曲情報（title, difficulty, level）
+   * @returns {{scoreConst: number, constSource: string}|null} 譜面定数と出どころ（'data' / 'estimated'）
+   */
+  function resolveScoreConst(scoreConstList, rateTable, music) {
+    const candidates = findScoreConstCandidates(scoreConstList, music);
+    if (candidates.length === 1) {
+      return { scoreConst: candidates[0], constSource: 'data' };
+    }
+    const estimates = candidates.length > 0 ? candidates : levelToConstCandidates(rateTable, music.level);
+    return estimates.length > 0 ? { scoreConst: estimates[0], constSource: 'estimated' } : null;
+  }
+
+  /**
+   * プラチナスコア枠外の曲が、枠の下限のレート値を超えるために必要な☆の数とプラチナスコアを求める
+   * @param {object} music 曲情報
+   * @param {number} scoreConst 譜面定数
+   * @param {object[]} rateTable プラチナスコアのレート値表
+   * @param {number} lowerRate プラチナスコア枠の下限のレート値
+   * @returns {object|null} 目標の☆の数（targetStars）・目標のレート値（targetRate）・必要なプラチナスコア（requiredScore）・
+   *   現在値との差（scoreGap）・枠の合計値の上昇量（rateGain）。下限を超えられない場合は null
+   */
+  function calcPlatinumTarget(music, scoreConst, rateTable, lowerRate) {
+    const stars = calcPlatinumStars(music.platinumScore, music.platinumMaxScore);
+    // 未プレイの譜面は理論値が分からず必要なプラチナスコアを求められないため、対象外とする
+    if (stars === null) {
+      return null;
+    }
+    // 現在のレート値で下限を超えている曲は枠内にあるはずのため、対象外とする
+    const currentRate = findPlatinumRate(rateTable, scoreConst, stars);
+    if (currentRate === null || currentRate > lowerRate) {
+      return null;
+    }
+    for (let target = stars + 1; target <= PLATINUM_STAR_MAX; target += 1) {
+      const targetRate = findPlatinumRate(rateTable, scoreConst, target);
+      if (targetRate !== null && targetRate > lowerRate) {
+        const requiredScore = calcRequiredScore(music.platinumMaxScore, target);
+        return {
+          targetStars: target,
+          targetRate,
+          requiredScore,
+          scoreGap: requiredScore - music.platinumScore,
+          // レート値は小数第3位までのため、誤差を丸める
+          rateGain: Math.round((targetRate - lowerRate) * 1000) / 1000,
+        };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * プラチナスコア枠の合計値を増やせる曲の候補を、上げやすい順に求める
+   * 上げやすさは、枠の下限のレート値を超えるまでに必要なプラチナスコアの少なさとする。
+   * 同じ場合は合計値の上昇量が大きい順とする
+   * @param {object[]} scoreList 全難易度の曲情報（fetchMusicScoreList の結果）
+   * @param {object[]} ratedMusic プラチナスコア枠の曲（calcPlatinumRates の結果）
+   * @param {object[]} scoreConstList 譜面定数データ
+   * @param {object[]} rateTable プラチナスコアのレート値表
+   * @param {number} limit 候補の最大件数
+   * @returns {{lowerRate: number|null, candidates: object[]}} 枠の下限のレート値と候補曲の配列
+   */
+  function pickCandidates(scoreList, ratedMusic, scoreConstList, rateTable, limit = CANDIDATE_LIMIT) {
+    const lowerRate = calcLowerRate(ratedMusic);
+    if (lowerRate === null) {
+      return { lowerRate, candidates: [] };
+    }
+
+    const platinumKeys = new Set(ratedMusic.map(musicKey));
+    const candidates = [];
+    scoreList.forEach((music) => {
+      if (platinumKeys.has(musicKey(music))) {
+        return;
+      }
+      const resolved = resolveScoreConst(scoreConstList, rateTable, music);
+      if (resolved === null) {
+        return;
+      }
+      const target = calcPlatinumTarget(music, resolved.scoreConst, rateTable, lowerRate);
+      if (target !== null) {
+        candidates.push({
+          ...music,
+          const: resolved.scoreConst,
+          constSource: resolved.constSource,
+          stars: calcPlatinumStars(music.platinumScore, music.platinumMaxScore),
+          ...target,
+        });
+      }
+    });
+
+    candidates.sort((a, b) => a.scoreGap - b.scoreGap || b.rateGain - a.rateGain);
+    return { lowerRate, candidates: candidates.slice(0, limit) };
+  }
+
+  /**
+   * 候補曲を一覧にしたパネルをページ上に表示する
+   * 既に表示されている場合は置き換える
+   * @param {number} lowerRate プラチナスコア枠の下限のレート値
+   * @param {object[]} candidates 候補曲の配列（pickCandidates の結果）
+   * @param {string[]} notes 補足メッセージ
+   */
+  function showCandidates(lowerRate, candidates, notes) {
+    const existing = document.getElementById(RESULT_PANEL_ID);
+    if (existing) {
+      existing.remove();
+    }
+
+    const create = (tag, text, style) => {
+      const element = document.createElement(tag);
+      if (text !== undefined) {
+        element.textContent = text;
+      }
+      if (style) {
+        element.style.cssText = style;
+      }
+      return element;
+    };
+    const cellStyle = 'border:1px solid #ccc;padding:4px 6px;white-space:nowrap;';
+
+    const panel = create('div', undefined, 'position:fixed;inset:10px;z-index:2147483647;overflow:auto;'
+      + 'background:#fff;color:#000;border:2px solid #333;border-radius:8px;padding:12px;font-size:13px;'
+      + 'line-height:1.4;text-align:left;box-shadow:0 4px 16px rgba(0,0,0,0.4);');
+    panel.id = RESULT_PANEL_ID;
+
+    const closeButton = create('button', '閉じる', 'float:right;font-size:13px;padding:4px 12px;');
+    closeButton.addEventListener('click', () => panel.remove());
+    panel.appendChild(closeButton);
+
+    panel.appendChild(create('div', 'プラチナスコア枠 候補曲', 'font-size:16px;font-weight:bold;margin-bottom:6px;'));
+    panel.appendChild(create('div', `枠の下限レート: ${lowerRate.toFixed(3)}（これを超えると枠の合計値が増えます）`));
+    notes.forEach((note) => panel.appendChild(create('div', `※ ${note}`, 'color:#a00;')));
+
+    if (candidates.length === 0) {
+      panel.appendChild(create('div', '枠の合計値を増やせる曲が見つかりませんでした。', 'margin-top:8px;'));
+      document.body.appendChild(panel);
+      return;
+    }
+
+    const table = create('table', undefined, 'border-collapse:collapse;margin-top:8px;');
+    const header = create('tr');
+    ['#', '曲名', '難易度', '譜面定数', '現在', '目標', '必要Pスコア', '合計値'].forEach((label) => {
+      header.appendChild(create('th', label, `${cellStyle}background:#eee;`));
+    });
+    table.appendChild(header);
+
+    candidates.forEach((music, index) => {
+      const row = create('tr');
+      const constText = music.constSource === 'estimated'
+        ? `${music.const.toFixed(1)}?（Lv${music.level}）`
+        : `${music.const.toFixed(1)}（Lv${music.level}）`;
+      [
+        String(index + 1),
+        music.title,
+        music.difficulty,
+        constText,
+        `☆${music.stars} ${music.platinumScore.toLocaleString()} / ${music.platinumMaxScore.toLocaleString()}`,
+        `☆${music.targetStars} ${music.requiredScore.toLocaleString()}`,
+        `+${music.scoreGap.toLocaleString()}`,
+        `+${music.rateGain.toFixed(3)}`,
+      ].forEach((text, column) => {
+        // 曲名は長いため折り返しを許可する
+        row.appendChild(create('td', text, column === 1 ? cellStyle.replace('white-space:nowrap;', '') : cellStyle));
+      });
+      table.appendChild(row);
+    });
+    panel.appendChild(table);
+    panel.appendChild(create('div', '譜面定数の「?」は推測値（取りうる値の中で最も低い値）です。', 'margin-top:6px;color:#555;'));
+
+    document.body.appendChild(panel);
+  }
+
+  /**
    * メイン処理
    */
   async function main() {
@@ -378,8 +631,10 @@
 
     let platinumMusic;
     let rateData;
+    let scoreList;
     try {
       [platinumMusic, rateData] = await Promise.all([fetchRatingTargetMusic(), fetchRateData()]);
+      scoreList = await fetchMusicScoreList();
     } catch (e) {
       alert(`データの取得に失敗しました。\n${e.message}`);
       return;
@@ -397,17 +652,30 @@
       console.warn('譜面定数データに曲名が見つからない曲:', missingTitleMusic.map((music) => music.title));
     }
 
+    const { lowerRate, candidates } = pickCandidates(
+      scoreList, ratedMusic, rateData.scoreConstList, rateData.rateTable,
+    );
+    if (lowerRate === null) {
+      alert('プラチナスコア枠の曲のレートを計算できなかったため、候補曲を求められませんでした。');
+      return;
+    }
+
+    // 動作確認用
+    console.table(candidates);
+
     const estimatedCount = ratedMusic.filter((music) => music.constSource === 'estimated').length;
     const unknownCount = ratedMusic.filter((music) => music.rate === null).length;
     const notes = [];
+    if (ratedMusic.length < PLATINUM_SECTION_SIZE) {
+      notes.push(`プラチナスコア枠が埋まっていないため（${ratedMusic.length}/${PLATINUM_SECTION_SIZE}曲）、☆1以上にした曲はすべて合計値を増やせます`);
+    }
     if (estimatedCount > 0) {
-      notes.push(`${estimatedCount}曲は譜面定数を前後の曲から推測しました`);
+      notes.push(`プラチナスコア枠の${estimatedCount}曲は、譜面定数を前後の曲から推測しました`);
     }
     if (unknownCount > 0) {
-      notes.push(`${unknownCount}曲はレートを計算できませんでした`);
+      notes.push(`プラチナスコア枠の${unknownCount}曲はレートを計算できなかったため、枠の下限の計算から除きました`);
     }
-    const noteMessage = notes.length > 0 ? `\n（${notes.join('。')}）` : '';
-    alert(`プラチナスコア枠の曲を${ratedMusic.length}曲取得し、レートを計算しました。${noteMessage}\n詳細はコンソールを確認してください。`);
+    showCandidates(lowerRate, candidates, notes);
   }
 
   // Node.js（テスト）から読み込まれた場合は関数を公開し、ブラウザではメイン処理を実行する
@@ -421,6 +689,8 @@
       parseMusicBlock,
       parseRatingTargetMusic,
       fetchRatingTargetMusic,
+      parseMusicScoreList,
+      fetchMusicScoreList,
       fetchJson,
       fetchRateData,
       calcPlatinumStars,
@@ -430,6 +700,12 @@
       estimateScoreConst,
       findPlatinumRate,
       calcPlatinumRates,
+      calcLowerRate,
+      calcRequiredScore,
+      resolveScoreConst,
+      calcPlatinumTarget,
+      pickCandidates,
+      showCandidates,
     };
   } else {
     main();
