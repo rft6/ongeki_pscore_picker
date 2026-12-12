@@ -532,7 +532,7 @@ test('枠の合計値を増やせる曲を、必要なプラチナスコアが�
     CANDIDATE_SCORE_LIST, CANDIDATE_RATED_MUSIC, CANDIDATE_SCORE_CONST_LIST, RATE_TABLE,
   );
   assert.strictEqual(lowerRate, 0.8);
-  // 必要なプラチナスコアが同じ場合は、合計値の上昇量が大きい順
+  // 必要なプラチナスコアも理論値も同じ場合は、合計値の上昇量が大きい順
   assert.deepStrictEqual(
     candidates.map(({ title, const: scoreConst, constSource, stars, targetStars, scoreGap, rateGain }) => (
       { title, const: scoreConst, constSource, stars, targetStars, scoreGap, rateGain })),
@@ -541,6 +541,26 @@ test('枠の合計値を増やせる曲を、必要なプラチナスコアが�
       { title: '候補1', const: 13.0, constSource: 'data', stars: 4, targetStars: 5, scoreGap: 1, rateGain: 0.045 },
       { title: '未登録曲', const: 13.7, constSource: 'estimated', stars: 4, targetStars: 5, scoreGap: 5, rateGain: 0.138 },
       { title: '候補3', const: 14.0, constSource: 'data', stars: 0, targetStars: 5, scoreGap: 80, rateGain: 0.18 },
+    ],
+  );
+});
+
+test('必要なプラチナスコアが同じ場合は、プラチナスコアの理論値が大きい順にする', () => {
+  const { candidates } = pickCandidates(
+    [
+      // 13.5 ☆4 → ☆5（0.911）: +1、合計 +0.111、理論値 1,000
+      createScoreMusic('候補2', '13', 979),
+      // 13.0 ☆4 → ☆5（0.845）: +1、合計 +0.045、理論値 2,040
+      { ...createScoreMusic('候補1', '13', 1999), platinumMaxScore: 2040 },
+    ],
+    CANDIDATE_RATED_MUSIC, CANDIDATE_SCORE_CONST_LIST, RATE_TABLE,
+  );
+  // 合計値の上昇量より理論値の大きさを優先する
+  assert.deepStrictEqual(
+    candidates.map(({ title, scoreGap, platinumMaxScore }) => ({ title, scoreGap, platinumMaxScore })),
+    [
+      { title: '候補1', scoreGap: 1, platinumMaxScore: 2040 },
+      { title: '候補2', scoreGap: 1, platinumMaxScore: 1000 },
     ],
   );
 });

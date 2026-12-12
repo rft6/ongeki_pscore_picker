@@ -499,7 +499,7 @@
   /**
    * プラチナスコア枠の合計値を増やせる曲の候補を、上げやすい順に求める
    * 上げやすさは、枠の下限のレート値を超えるまでに必要なプラチナスコアの少なさとする。
-   * 同じ場合は合計値の上昇量が大きい順とする
+   * 同じ場合はプラチナスコアの理論値が大きい順、それも同じ場合は合計値の上昇量が大きい順とする
    * @param {object[]} scoreList 全難易度の曲情報（fetchMusicScoreList の結果）
    * @param {object[]} ratedMusic プラチナスコア枠の曲（calcPlatinumRates の結果）
    * @param {object[]} scoreConstList 譜面定数データ
@@ -535,7 +535,9 @@
       }
     });
 
-    candidates.sort((a, b) => a.scoreGap - b.scoreGap || b.rateGain - a.rateGain);
+    candidates.sort((a, b) => a.scoreGap - b.scoreGap
+      || b.platinumMaxScore - a.platinumMaxScore
+      || b.rateGain - a.rateGain);
     return { lowerRate, candidates: candidates.slice(0, limit) };
   }
 
