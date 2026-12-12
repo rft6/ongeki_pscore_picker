@@ -3,16 +3,6 @@
 ## 概要
 オンゲキのPスコアでレートが上がりやすい曲の候補を作成する
 
-## 現在レート情報
-https://ongeki-net.com/ongeki-mobile/home/ratingTargetMusic/
-
-## 現在スコア情報
-[BASIC] https://ongeki-net.com/ongeki-mobile/record/musicScoreLevel/search/?version=99&diff=0
-[NORMAL] https://ongeki-net.com/ongeki-mobile/record/musicScoreLevel/search/?version=99&diff=1
-[EXPERT] https://ongeki-net.com/ongeki-mobile/record/musicScoreLevel/search/?version=99&diff=2
-[MASTER] https://ongeki-net.com/ongeki-mobile/record/musicScoreLevel/search/?version=99&diff=3
-[LUNATIC] https://ongeki-net.com/ongeki-mobile/record/musicScoreLevel/search/?version=99&diff=10
-
 ## ブックマークレット
 以下をブックマークのURL欄に登録し、オンゲキNET上で実行する。
 GitHub Pagesで公開している `js/picker.js` を読み込んで実行する。
@@ -38,9 +28,9 @@ javascript:(function(){var s=document.createElement('script');s.src='https://rft
 
 処理は次の順に進む。
 
-1. オンゲキNETへのログインとオンゲキプレミアムコース加入の確認（[ユーザー設定ページ](https://ongeki-net.com/ongeki-mobile/home/userOption/)を1回取得し、ログインページへ移らなければログイン済み、コース表示でコースを確認。加入していない場合はメッセージを表示して終了）
-2. プラチナスコア枠の曲と譜面定数データの取得（譜面定数データは1.の確認と並行して取得を始める）
-3. BASIC / ADVANCED / EXPERT / MASTER / LUNATIC のスコア取得（難易度ごとに1行ずつ表示。取得を省いた難易度はスキップと表示。同時に取得するのは1ページだけで、取得したページを解析する間に次のページの取得を始める）
+1. オンゲキNETへのログインとオンゲキプレミアムコース加入の確認（加入していない場合はメッセージを表示して終了）
+2. プラチナスコア枠の曲と譜面定数データの取得
+3. BASIC / ADVANCED / EXPERT / MASTER / LUNATIC のスコア取得（難易度ごとに1行ずつ表示。取得を省いた難易度はスキップと表示）
 4. 候補曲の計算
 
 集計が終わると進捗パネルは消え、候補曲の一覧が表示される。エラーで中断した場合も進捗パネルを消してからメッセージを表示する。
