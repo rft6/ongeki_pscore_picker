@@ -11,6 +11,12 @@
   // ログインが必要なホームページのパス（未ログイン時はログインページ等へリダイレクトされる）
   const HOME_PATH = '/ongeki-mobile/home/';
 
+  // 加入中のコースを確認するユーザー設定ページのパス
+  const USER_OPTION_PATH = '/ongeki-mobile/home/userOption/';
+
+  // 実行に必要なコース名（プラチナスコアのページはこのコースでないと見られない）
+  const PREMIUM_COURSE_NAME = 'オンゲキプレミアムコース';
+
   // レート対象曲ページのパス
   const RATING_TARGET_PATH = '/ongeki-mobile/home/ratingTargetMusic/';
 
@@ -67,6 +73,7 @@
   // 進捗パネルに表示する処理の一覧（上から順に実行する）
   const PROGRESS_STEPS = [
     { id: 'login', label: 'オンゲキNETへのログイン確認' },
+    { id: 'course', label: 'オンゲキプレミアムコースの加入確認' },
     { id: 'rating', label: 'プラチナスコア枠の曲と譜面定数データの取得' },
     ...MUSIC_SCORE_DIFFS.map(({ name }) => ({ id: `score:${name}`, label: `${name} のスコア取得` })),
     { id: 'calc', label: '候補曲の計算' },
@@ -143,6 +150,42 @@
     }
     const html = await response.text();
     return new DOMParser().parseFromString(html, 'text/html');
+  }
+
+  /**
+   * ユーザー設定ページのドキュメントから、加入中のコース名を取り出す
+   * コース名は見出し画像（title_course.png）の直後の枠内の表の最初のセルにある
+   * @param {Document} doc ユーザー設定ページのドキュメント
+   * @returns {string|null} コース名（見つからない場合は null）
+   */
+  function parseCourseName(doc) {
+    const title = doc.querySelector('img[src*="title_course.png"]');
+    const cell = title && title.parentElement ? title.parentElement.querySelector('.border_block td') : null;
+    if (!cell) {
+      return null;
+    }
+    // ページ上は改行・インデントを含むため、空白をまとめて取り除く
+    const name = cell.textContent.replace(/\s+/g, ' ').trim();
+    return name === '' ? null : name;
+  }
+
+  /**
+   * コース名がオンゲキプレミアムコースかどうかを判定する
+   * @param {string|null} courseName コース名
+   * @returns {boolean} オンゲキプレミアムコースであれば true
+   */
+  function isPremiumCourse(courseName) {
+    return typeof courseName === 'string' && courseName.includes(PREMIUM_COURSE_NAME);
+  }
+
+  /**
+   * ユーザー設定ページから、加入中のコース名を取得する
+   * @param {Function} fetchFn fetch関数（テスト時に差し替え可能）
+   * @returns {Promise<string|null>} コース名（見つからない場合は null）
+   */
+  async function fetchCourseName(fetchFn = fetch) {
+    const doc = await fetchDocument(USER_OPTION_PATH, fetchFn);
+    return parseCourseName(doc);
   }
 
   /**
@@ -776,6 +819,21 @@
       return;
     }
 
+    // プラチナスコアのページはオンゲキプレミアムコースでないと見られないため、加入を確認する
+    showProgress('course');
+    let courseName;
+    try {
+      courseName = await fetchCourseName();
+    } catch (e) {
+      alertWithoutProgress(`コースの確認に失敗しました。\n${e.message}`);
+      return;
+    }
+    if (!isPremiumCourse(courseName)) {
+      alertWithoutProgress(`${PREMIUM_COURSE_NAME}に加入していないため実行できません。`
+        + `\n現在のコース: ${courseName ?? '不明'}`);
+      return;
+    }
+
     let platinumMusic;
     let rateData;
     try {
@@ -859,6 +917,9 @@
       checkLoggedIn,
       parseNumber,
       fetchDocument,
+      parseCourseName,
+      isPremiumCourse,
+      fetchCourseName,
       parseMusicBlock,
       parseRatingTargetMusic,
       fetchRatingTargetMusic,

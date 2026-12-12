@@ -39,9 +39,10 @@ javascript:(function(){var s=document.createElement('script');s.src='https://rft
 処理は次の順に進む。
 
 1. オンゲキNETへのログイン確認
-2. プラチナスコア枠の曲と譜面定数データの取得
-3. BASIC / ADVANCED / EXPERT / MASTER / LUNATIC のスコア取得（難易度ごとに1行ずつ表示。取得を省いた難易度はスキップと表示）
-4. 候補曲の計算
+2. オンゲキプレミアムコースの加入確認（[ユーザー設定ページ](https://ongeki-net.com/ongeki-mobile/home/userOption/)のコース表示で確認。加入していない場合はメッセージを表示して終了）
+3. プラチナスコア枠の曲と譜面定数データの取得
+4. BASIC / ADVANCED / EXPERT / MASTER / LUNATIC のスコア取得（難易度ごとに1行ずつ表示。取得を省いた難易度はスキップと表示）
+5. 候補曲の計算
 
 集計が終わると進捗パネルは消え、候補曲の一覧が表示される。エラーで中断した場合も進捗パネルを消してからメッセージを表示する。
 
