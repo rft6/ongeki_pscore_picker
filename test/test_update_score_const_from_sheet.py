@@ -21,8 +21,8 @@ SHEET_CSV = (
 )
 
 
-def entry(title: str, difficulty: str, level: str, const: float) -> dict:
-    return {"title": title, "difficulty": difficulty, "level": level, "const": const}
+def entry(title: str, difficulty: str, level: str, const: float, id: int = 1) -> dict:
+    return {"id": id, "title": title, "difficulty": difficulty, "level": level, "const": const}
 
 
 class ParseSheetTest(unittest.TestCase):
@@ -131,28 +131,28 @@ class MergeTest(unittest.TestCase):
             result.data,
             [
                 entry("曲A", "Master", "14", 14.6),
-                entry("曲B", "Expert", "12+", 12.8),
-                entry("曲C", "Lunatic", "14", 14.0),
+                entry("曲B", "Expert", "12+", 12.8, id=2),
+                entry("曲C", "Lunatic", "14", 14.0, id=3),
             ],
         )
 
     def test_同名の譜面はレベルで絞り込む(self):
-        existing = [entry("同名曲", "Master", "12", 12.0), entry("同名曲", "Master", "11+", 11.7)]
+        existing = [entry("同名曲", "Master", "12", 12.0, id=1), entry("同名曲", "Master", "11+", 11.7, id=2)]
         result = usfs.merge(existing, [SheetRow("同名曲", "Master", 11.8)])
         self.assertEqual(
             result.data,
-            [entry("同名曲", "Master", "12", 12.0), entry("同名曲", "Master", "11+", 11.8)],
+            [entry("同名曲", "Master", "12", 12.0, id=1), entry("同名曲", "Master", "11+", 11.8, id=2)],
         )
         self.assertEqual(result.skipped, [])
 
     def test_同名の譜面がレベルで絞り込めない場合は何もしない(self):
-        existing = [entry("同名曲", "Master", "14", 14.3), entry("同名曲", "Master", "14", 14.1)]
+        existing = [entry("同名曲", "Master", "14", 14.3, id=1), entry("同名曲", "Master", "14", 14.1, id=2)]
         result = usfs.merge(existing, [SheetRow("同名曲", "Master", 14.4)])
         self.assertEqual(result.data, existing)
         self.assertEqual(len(result.skipped), 1)
 
     def test_同名の譜面に一致するレベルがない場合は追加もしない(self):
-        existing = [entry("同名曲", "Master", "12", 12.0), entry("同名曲", "Master", "11+", 11.7)]
+        existing = [entry("同名曲", "Master", "12", 12.0, id=1), entry("同名曲", "Master", "11+", 11.7, id=2)]
         result = usfs.merge(existing, [SheetRow("同名曲", "Master", 13.0)])
         self.assertEqual(result.data, existing)
         self.assertEqual(result.added, [])
@@ -170,14 +170,84 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(result.data, [entry("曲名ー", "Master", "12", 12.4)])
 
     def test_辞書と同名の譜面の絞り込みを組み合わせる(self):
-        existing = [entry("同名曲", "Master", "14+", 14.8), entry("同名曲", "Master", "14", 14.3)]
+        existing = [entry("同名曲", "Master", "14+", 14.8, id=1), entry("同名曲", "Master", "14", 14.3, id=2)]
         rows = [SheetRow("同名曲 -A-", "Master", 14.9), SheetRow("同名曲 -B-", "Master", 14.2)]
         aliases = {"同名曲 -A-": "同名曲", "同名曲 -B-": "同名曲"}
         result = usfs.merge(existing, rows, aliases)
         self.assertEqual(
             result.data,
-            [entry("同名曲", "Master", "14+", 14.9), entry("同名曲", "Master", "14", 14.2)],
+            [entry("同名曲", "Master", "14+", 14.9, id=1), entry("同名曲", "Master", "14", 14.2, id=2)],
         )
+
+    def test_辞書で曲IDを指定して同名曲を区別する(self):
+        # レベルが同じため、レベルでは絞り込めない同名曲
+        existing = [
+            entry("同名曲", "Expert", "11+", 11.7, id=1),
+            entry("同名曲", "Master", "14", 14.3, id=1),
+            entry("同名曲", "Expert", "11+", 11.9, id=2),
+            entry("同名曲", "Master", "14", 14.1, id=2),
+        ]
+        rows = [
+            SheetRow("同名曲 -A-", "Master", 14.4),
+            SheetRow("同名曲 -A-", "Expert", 11.8),
+            SheetRow("同名曲 -B-", "Master", 14.0),
+        ]
+        result = usfs.merge(existing, rows, {"同名曲 -A-": 1, "同名曲 -B-": 2})
+        self.assertEqual(
+            result.data,
+            [
+                entry("同名曲", "Expert", "11+", 11.8, id=1),
+                entry("同名曲", "Master", "14", 14.4, id=1),
+                entry("同名曲", "Expert", "11+", 11.9, id=2),
+                entry("同名曲", "Master", "14", 14.0, id=2),
+            ],
+        )
+        self.assertEqual(result.skipped, [])
+
+    def test_辞書の曲IDにその難易度がない場合は追加しない(self):
+        existing = [entry("曲名", "Master", "14", 14.3, id=1)]
+        result = usfs.merge(existing, [SheetRow("曲名 -A-", "Lunatic", 14.5)], {"曲名 -A-": 1})
+        self.assertEqual(result.data, existing)
+        self.assertEqual(len(result.skipped), 1)
+
+    def test_辞書の曲IDがない場合は追加しない(self):
+        existing = [entry("曲名", "Master", "14", 14.3, id=1)]
+        result = usfs.merge(existing, [SheetRow("曲名 -A-", "Master", 14.5)], {"曲名 -A-": 99})
+        self.assertEqual(result.data, existing)
+        self.assertEqual(len(result.skipped), 1)
+
+    def test_曲IDのない譜面がある場合は例外(self):
+        existing = [{"title": "曲A", "difficulty": "Master", "level": "14", "const": 14.6}]
+        with self.assertRaises(ValueError):
+            usfs.merge(existing, [SheetRow("曲A", "Master", 14.7)])
+
+    def test_追加する譜面には曲名ごとに新しい曲IDを振る(self):
+        existing = [entry("曲A", "Master", "14", 14.6, id=5)]
+        rows = [
+            SheetRow("曲B", "Master", 14.7),
+            SheetRow("曲C", "Master", 13.0),
+            SheetRow("曲Ｂ", "Expert", 12.0),
+        ]
+        result = usfs.merge(existing, rows)
+        self.assertEqual(
+            result.added,
+            [
+                entry("曲B", "Master", "14+", 14.7, id=6),
+                entry("曲C", "Master", "13", 13.0, id=7),
+                entry("曲Ｂ", "Expert", "12", 12.0, id=6),
+            ],
+        )
+
+    def test_既存の曲への難易度の追加は同じ曲IDを使う(self):
+        existing = [entry("曲A", "Master", "14", 14.6, id=5), entry("曲Z", "Master", "12", 12.0, id=9)]
+        result = usfs.merge(existing, [SheetRow("曲A", "Lunatic", 14.9)])
+        self.assertEqual(result.added, [entry("曲A", "Lunatic", "14+", 14.9, id=5)])
+
+    def test_同名曲への難易度の追加は新しい曲IDを振る(self):
+        # どちらの曲の難易度か分からないため
+        existing = [entry("同名曲", "Master", "14", 14.6, id=1), entry("同名曲", "Master", "13", 13.0, id=2)]
+        result = usfs.merge(existing, [SheetRow("同名曲", "Lunatic", 14.9)])
+        self.assertEqual(result.added, [entry("同名曲", "Lunatic", "14+", 14.9, id=3)])
 
     def test_辞書の変換先がない場合は追加しない(self):
         result = usfs.merge([], [SheetRow("曲名", "Master", 12.4)], {"曲名": "存在しない曲"})
@@ -269,14 +339,38 @@ class LoadAliasesTest(unittest.TestCase):
     def test_曲名の対応を読み込む(self):
         self.assertEqual(self.load('{"曲名": "曲名ー"}'), {"曲名": "曲名ー"})
 
+    def test_曲IDの指定を読み込む(self):
+        self.assertEqual(self.load('{"曲名 -A-": {"id": 12}}'), {"曲名 -A-": 12})
+
     def test_形式が違う場合は例外(self):
-        for text in ('["曲名"]', '{"曲名": null}', '{"曲名": ["曲名ー"]}'):
+        invalid = (
+            '["曲名"]',
+            '{"曲名": null}',
+            '{"曲名": ["曲名ー"]}',
+            '{"曲名": 12}',
+            '{"曲名": {"id": "12"}}',
+            '{"曲名": {"id": true}}',
+            '{"曲名": {"id": 12, "title": "曲名ー"}}',
+        )
+        for text in invalid:
             with self.subTest(text=text), self.assertRaises(ValueError):
                 self.load(text)
 
     def test_リポジトリの辞書を読み込める(self):
         aliases = usfs.load_aliases(usfs.ALIASES_FILE)
         self.assertIsInstance(aliases, dict)
+
+    def test_リポジトリの辞書の変換先がscore_constにある(self):
+        data = usfs.load_json(usfs.DST)
+        usfs.validate_ids(data)
+        ids = {entry["id"] for entry in data}
+        titles = {usfs.normalize_title(entry["title"]) for entry in data}
+        for src, dst in usfs.load_aliases(usfs.ALIASES_FILE).items():
+            with self.subTest(src=src):
+                if isinstance(dst, int):
+                    self.assertIn(dst, ids)
+                else:
+                    self.assertIn(usfs.normalize_title(dst), titles)
 
 
 class FetchSheetRowsTest(unittest.TestCase):

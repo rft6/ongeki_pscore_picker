@@ -3,9 +3,10 @@
 GitHub Actions から定期実行する想定（.github/workflows/update-score-const-from-sheet.yml）。
 レベル「11」〜「15+〜14+」のシートを読み、曲名と難易度で score_const.json と突き合わせる。
 
-- 既存の譜面は譜面定数（const）だけを上書きする。曲名・難易度・レベルは変更しない
-- score_const.json にない譜面は新規に追加する（レベルは譜面定数から求める）
+- 既存の譜面は譜面定数（const）だけを上書きする。曲 ID・曲名・難易度・レベルは変更しない
+- score_const.json にない譜面は新規に追加する（レベルは譜面定数から求め、曲 ID を振る）
 - 曲名の表記が大きく異なる曲は、曲名変換辞書（scripts/title_aliases.json）で score_const.json 側の曲名に置き換えて突き合わせる
+  同名曲は辞書で曲 ID を指定すると区別できる
 - 同名の譜面が複数ある場合は、シートの譜面定数から求めたレベルと score_const.json のレベルが一致するものに絞り込む
 - それでも1つに決められない譜面は何もしない
 
@@ -189,20 +190,55 @@ def level_from_const(const: float) -> str:
     return f"{level}+" if decimal >= 7 else str(level)
 
 
-def merge(existing: list[dict], sheet_rows: list[SheetRow], aliases: dict[str, str] | None = None) -> MergeResult:
+def validate_ids(entries: list[dict]) -> None:
+    """すべての譜面に曲 ID（整数）が振られているか確かめる。"""
+    missing = [entry["title"] for entry in entries if not isinstance(entry.get("id"), int)]
+    if missing:
+        raise ValueError(f"曲 ID のない譜面があります（{len(missing)} 件。例: {missing[0]}）")
+
+
+def assign_new_ids(data: list[dict], new_rows: list[SheetRow]) -> dict[str, int]:
+    """追加する譜面の曲 ID を決める（正規化した曲名 → 曲 ID）。
+
+    既存の曲と曲名が同じで曲 ID が1つに決まる場合はその曲 ID を使う（既存曲への難易度の追加）。
+    それ以外は新しい曲 ID を曲名ごとに振る。
+    """
+    existing_ids: dict[str, set[int]] = {}
+    for entry in data:
+        existing_ids.setdefault(normalize_title(entry["title"]), set()).add(entry["id"])
+
+    next_id = max((entry["id"] for entry in data), default=0) + 1
+    ids: dict[str, int] = {}
+    for row in new_rows:
+        title_key = normalize_title(row.title)
+        if title_key in ids:
+            continue
+        candidates = existing_ids.get(title_key, set())
+        if len(candidates) == 1:
+            ids[title_key] = next(iter(candidates))
+        else:
+            ids[title_key] = next_id
+            next_id += 1
+    return ids
+
+
+def merge(existing: list[dict], sheet_rows: list[SheetRow], aliases: dict[str, str | int] | None = None) -> MergeResult:
     """スプレッドシートの譜面定数を score_const.json のデータに反映する。
 
-    既存の譜面は const のみを上書きし、ないものは末尾に追加する。existing は変更しない。
-    aliases は曲名変換辞書（シート側の曲名 → score_const.json 側の曲名）。
+    既存の譜面は const のみを上書きし、ないものは末尾に曲 ID を振って追加する。existing は変更しない。
+    aliases は曲名変換辞書（シート側の曲名 → score_const.json 側の曲名、または曲 ID）。
     """
+    validate_ids(existing)
     data = [dict(entry) for entry in existing]
     # 辞書も表記ゆれを吸収して引けるよう、正規化した曲名で持つ
     alias_map = {normalize_title(src): dst for src, dst in (aliases or {}).items()}
 
-    # 突き合わせ用の索引（正規化した曲名と難易度 → data の位置）
+    # 突き合わせ用の索引（正規化した曲名と難易度 → data の位置、曲 ID と難易度 → data の位置）
     index: dict[tuple[str, str], list[int]] = {}
+    id_index: dict[tuple[int, str], list[int]] = {}
     for position, entry in enumerate(data):
         index.setdefault((normalize_title(entry["title"]), entry["difficulty"]), []).append(position)
+        id_index.setdefault((entry["id"], entry["difficulty"]), []).append(position)
 
     # 同じ譜面が複数のシートに載っている場合に備えてまとめる（出現順を保つ）
     grouped: dict[tuple[str, str], list[SheetRow]] = {}
@@ -221,11 +257,16 @@ def merge(existing: list[dict], sheet_rows: list[SheetRow], aliases: dict[str, s
             continue
 
         alias = alias_map.get(title_key)
-        lookup_key = (normalize_title(alias) if alias else title_key, difficulty)
-        positions = index.get(lookup_key, [])
+        if isinstance(alias, int):
+            # 曲 ID で指定された曲は、曲 ID と難易度で譜面を特定する
+            positions = id_index.get((alias, difficulty), [])
+            alias_label = f"曲 ID {alias}"
+        else:
+            positions = index.get((normalize_title(alias) if alias else title_key, difficulty), [])
+            alias_label = f"「{alias}」"
         if not positions:
-            if alias:
-                result.skipped.append((row.title, row.difficulty, f"辞書の変換先「{alias}」が score_const.json にありません"))
+            if alias is not None:
+                result.skipped.append((row.title, row.difficulty, f"辞書の変換先 {alias_label} の譜面が score_const.json にありません"))
             else:
                 new_rows.append(row)
             continue
@@ -252,8 +293,10 @@ def merge(existing: list[dict], sheet_rows: list[SheetRow], aliases: dict[str, s
             result.updated.append((entry["title"], entry["difficulty"], entry["const"], const))
             entry["const"] = const
 
+    new_ids = assign_new_ids(data, new_rows)
     for row in new_rows:
         added = {
+            "id": new_ids[normalize_title(row.title)],
             "title": row.title,
             "difficulty": row.difficulty,
             "level": level_from_const(row.const),
@@ -268,13 +311,27 @@ def load_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def load_aliases(path: Path) -> dict[str, str]:
-    """曲名変換辞書を読み込む。中身が「曲名 → 曲名」の対応になっていなければ例外を送出する。"""
-    aliases = load_json(path)
-    if not isinstance(aliases, dict) or not all(
-        isinstance(src, str) and isinstance(dst, str) for src, dst in aliases.items()
-    ):
-        raise ValueError(f"{path.name} は「シート側の曲名: score_const.json 側の曲名」の形式で記載してください")
+def load_aliases(path: Path) -> dict[str, str | int]:
+    """曲名変換辞書を読み込む（シート側の曲名 → score_const.json 側の曲名、または曲 ID）。
+
+    変換先は曲名（文字列）か {"id": 曲 ID} で記載する。同名曲を区別する場合は曲 ID を使う。
+    形式が違う場合は例外を送出する。
+    """
+    raw = load_json(path)
+    error = ValueError(
+        f'{path.name} は「シート側の曲名: score_const.json 側の曲名」または「シート側の曲名: {{"id": 曲 ID}}」の形式で記載してください'
+    )
+    if not isinstance(raw, dict):
+        raise error
+
+    aliases: dict[str, str | int] = {}
+    for src, dst in raw.items():
+        if isinstance(dst, str):
+            aliases[src] = dst
+        elif isinstance(dst, dict) and set(dst) == {"id"} and type(dst["id"]) is int:
+            aliases[src] = dst["id"]
+        else:
+            raise error
     return aliases
 
 
