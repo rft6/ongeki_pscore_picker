@@ -73,6 +73,8 @@ class NormalizeTitleTest(unittest.TestCase):
             ("Party 4U ''holy nite mix''", 'Party 4U "holy nite mix"'),
             ("ミラージュ・フレイグランス", "ミラージュ･フレイグランス"),
             ("RE Aoharu", "Re Aoharu"),
+            ("L'épilogue", "L'epilogue"),
+            ("Nýx", "Nȳx"),
         ]
         for a, b in same_pairs:
             with self.subTest(a=a, b=b):
@@ -80,6 +82,11 @@ class NormalizeTitleTest(unittest.TestCase):
 
     def test_異なる曲名は区別する(self):
         self.assertNotEqual(usfs.normalize_title("Singularity"), usfs.normalize_title("Singularity -MJ-"))
+
+    def test_濁点と半濁点は区別する(self):
+        self.assertNotEqual(usfs.normalize_title("ガ"), usfs.normalize_title("カ"))
+        self.assertNotEqual(usfs.normalize_title("パ"), usfs.normalize_title("ハ"))
+        self.assertNotEqual(usfs.normalize_title("ﾊﾟ"), usfs.normalize_title("ﾊ"))
 
 
 class LevelFromConstTest(unittest.TestCase):
@@ -129,11 +136,60 @@ class MergeTest(unittest.TestCase):
             ],
         )
 
-    def test_突き合わせ先が複数ある場合は何もしない(self):
+    def test_同名の譜面はレベルで絞り込む(self):
         existing = [entry("同名曲", "Master", "12", 12.0), entry("同名曲", "Master", "11+", 11.7)]
         result = usfs.merge(existing, [SheetRow("同名曲", "Master", 11.8)])
+        self.assertEqual(
+            result.data,
+            [entry("同名曲", "Master", "12", 12.0), entry("同名曲", "Master", "11+", 11.8)],
+        )
+        self.assertEqual(result.skipped, [])
+
+    def test_同名の譜面がレベルで絞り込めない場合は何もしない(self):
+        existing = [entry("同名曲", "Master", "14", 14.3), entry("同名曲", "Master", "14", 14.1)]
+        result = usfs.merge(existing, [SheetRow("同名曲", "Master", 14.4)])
         self.assertEqual(result.data, existing)
         self.assertEqual(len(result.skipped), 1)
+
+    def test_同名の譜面に一致するレベルがない場合は追加もしない(self):
+        existing = [entry("同名曲", "Master", "12", 12.0), entry("同名曲", "Master", "11+", 11.7)]
+        result = usfs.merge(existing, [SheetRow("同名曲", "Master", 13.0)])
+        self.assertEqual(result.data, existing)
+        self.assertEqual(result.added, [])
+        self.assertEqual(len(result.skipped), 1)
+
+    def test_辞書で曲名を置き換えて突き合わせる(self):
+        existing = [entry("曲名ー", "Master", "12", 12.3)]
+        result = usfs.merge(existing, [SheetRow("曲名", "Master", 12.4)], {"曲名": "曲名ー"})
+        self.assertEqual(result.data, [entry("曲名ー", "Master", "12", 12.4)])
+        self.assertEqual(result.added, [])
+
+    def test_辞書は表記ゆれを吸収して引く(self):
+        existing = [entry("曲名ー", "Master", "12", 12.3)]
+        result = usfs.merge(existing, [SheetRow("曲名！", "Master", 12.4)], {"曲名!": "曲名ー"})
+        self.assertEqual(result.data, [entry("曲名ー", "Master", "12", 12.4)])
+
+    def test_辞書と同名の譜面の絞り込みを組み合わせる(self):
+        existing = [entry("同名曲", "Master", "14+", 14.8), entry("同名曲", "Master", "14", 14.3)]
+        rows = [SheetRow("同名曲 -A-", "Master", 14.9), SheetRow("同名曲 -B-", "Master", 14.2)]
+        aliases = {"同名曲 -A-": "同名曲", "同名曲 -B-": "同名曲"}
+        result = usfs.merge(existing, rows, aliases)
+        self.assertEqual(
+            result.data,
+            [entry("同名曲", "Master", "14+", 14.9), entry("同名曲", "Master", "14", 14.2)],
+        )
+
+    def test_辞書の変換先がない場合は追加しない(self):
+        result = usfs.merge([], [SheetRow("曲名", "Master", 12.4)], {"曲名": "存在しない曲"})
+        self.assertEqual(result.data, [])
+        self.assertEqual(len(result.skipped), 1)
+
+    def test_別々の曲が同じ譜面に当たった場合は何もしない(self):
+        existing = [entry("曲名", "Master", "14", 14.3)]
+        rows = [SheetRow("曲名 -A-", "Master", 14.4), SheetRow("曲名 -B-", "Master", 14.5)]
+        result = usfs.merge(existing, rows, {"曲名 -A-": "曲名", "曲名 -B-": "曲名"})
+        self.assertEqual(result.data, existing)
+        self.assertEqual(len(result.skipped), 2)
 
     def test_シート内で譜面定数が食い違う場合は何もしない(self):
         existing = [entry("曲A", "Master", "14", 14.6)]
@@ -153,9 +209,12 @@ class RunTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dst = Path(tmp.name) / "score_const.json"
-        patcher = mock.patch.object(usfs, "DST", self.dst)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.aliases_file = Path(tmp.name) / "title_aliases.json"
+        self.aliases_file.write_text("{}", encoding="utf-8")
+        for name, value in (("DST", self.dst), ("ALIASES_FILE", self.aliases_file)):
+            patcher = mock.patch.object(usfs, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def run_with(self, existing: list[dict], rows: list[SheetRow], dry_run: bool = False) -> None:
         usfs.write_json(self.dst, existing)
@@ -165,6 +224,11 @@ class RunTest(unittest.TestCase):
     def test_変更があれば書き換える(self):
         self.run_with([entry("曲A", "Master", "14", 14.6)], [SheetRow("曲A", "Master", 14.7)])
         self.assertEqual(usfs.load_json(self.dst), [entry("曲A", "Master", "14", 14.7)])
+
+    def test_曲名変換辞書を使って突き合わせる(self):
+        self.aliases_file.write_text(json.dumps({"曲名": "曲名ー"}, ensure_ascii=False), encoding="utf-8")
+        self.run_with([entry("曲名ー", "Master", "12", 12.3)], [SheetRow("曲名", "Master", 12.4)])
+        self.assertEqual(usfs.load_json(self.dst), [entry("曲名ー", "Master", "12", 12.4)])
 
     def test_書き出しはextract_score_constと同じ書式(self):
         self.run_with([], [SheetRow("曲A", "Master", 14.0)])
@@ -193,6 +257,26 @@ class RunTest(unittest.TestCase):
                 self.assertLogs(usfs.logger, level="ERROR"):
             self.assertEqual(usfs.main([]), 1)
         self.assertEqual(usfs.load_json(self.dst), existing)
+
+
+class LoadAliasesTest(unittest.TestCase):
+    def load(self, text: str) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "title_aliases.json"
+            path.write_text(text, encoding="utf-8")
+            return usfs.load_aliases(path)
+
+    def test_曲名の対応を読み込む(self):
+        self.assertEqual(self.load('{"曲名": "曲名ー"}'), {"曲名": "曲名ー"})
+
+    def test_形式が違う場合は例外(self):
+        for text in ('["曲名"]', '{"曲名": null}', '{"曲名": ["曲名ー"]}'):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                self.load(text)
+
+    def test_リポジトリの辞書を読み込める(self):
+        aliases = usfs.load_aliases(usfs.ALIASES_FILE)
+        self.assertIsInstance(aliases, dict)
 
 
 class FetchSheetRowsTest(unittest.TestCase):

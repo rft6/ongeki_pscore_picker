@@ -5,7 +5,9 @@ GitHub Actions から定期実行する想定（.github/workflows/update-score-c
 
 - 既存の譜面は譜面定数（const）だけを上書きする。曲名・難易度・レベルは変更しない
 - score_const.json にない譜面は新規に追加する（レベルは譜面定数から求める）
-- 突き合わせ先が複数あるなど、1つに決められない譜面は何もしない
+- 曲名の表記が大きく異なる曲は、曲名変換辞書（scripts/title_aliases.json）で score_const.json 側の曲名に置き換えて突き合わせる
+- 同名の譜面が複数ある場合は、シートの譜面定数から求めたレベルと score_const.json のレベルが一致するものに絞り込む
+- それでも1つに決められない譜面は何もしない
 
 使い方:
     python scripts/update_score_const_from_sheet.py [--dry-run]
@@ -28,6 +30,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DST = ROOT / "score_const.json"
+# 曲名変換辞書（シート側の曲名 → score_const.json 側の曲名）
+ALIASES_FILE = ROOT / "scripts" / "title_aliases.json"
 
 SPREADSHEET_ID = "16WWwB2fx9wiBHbO1F_tyDaAPagRS8rsyYHFbmmariEs"
 EXPORT_URL = "https://docs.google.com/spreadsheets/d/{id}/export?format=csv&gid={gid}"
@@ -163,9 +167,13 @@ def parse_sheet(text: str) -> list[SheetRow]:
 def normalize_title(title: str) -> str:
     """表記ゆれを吸収して曲名を比較するための文字列を作る。
 
-    全角・半角、引用符やチルダの種類、空白の有無、英字の大小の違いを無視する。
+    全角・半角、アクセント記号の有無、引用符やチルダの種類、空白の有無、英字の大小の違いを無視する。
     """
-    text = unicodedata.normalize("NFKC", title)
+    # アクセント記号（é → e、ȳ → y など）を除く。
+    # 日本語の濁点・半濁点は U+3099/U+309A で範囲外のため、「が」が「か」になることはない
+    text = unicodedata.normalize("NFD", title)
+    text = re.sub(r"[̀-ͯ]", "", text)
+    text = unicodedata.normalize("NFKC", text)
     text = text.replace("''", '"')
     text = re.sub(r"[‘’`´]", "'", text)
     text = re.sub(r"[“”]", '"', text)
@@ -181,12 +189,15 @@ def level_from_const(const: float) -> str:
     return f"{level}+" if decimal >= 7 else str(level)
 
 
-def merge(existing: list[dict], sheet_rows: list[SheetRow]) -> MergeResult:
+def merge(existing: list[dict], sheet_rows: list[SheetRow], aliases: dict[str, str] | None = None) -> MergeResult:
     """スプレッドシートの譜面定数を score_const.json のデータに反映する。
 
     既存の譜面は const のみを上書きし、ないものは末尾に追加する。existing は変更しない。
+    aliases は曲名変換辞書（シート側の曲名 → score_const.json 側の曲名）。
     """
     data = [dict(entry) for entry in existing]
+    # 辞書も表記ゆれを吸収して引けるよう、正規化した曲名で持つ
+    alias_map = {normalize_title(src): dst for src, dst in (aliases or {}).items()}
 
     # 突き合わせ用の索引（正規化した曲名と難易度 → data の位置）
     index: dict[tuple[str, str], list[int]] = {}
@@ -199,25 +210,49 @@ def merge(existing: list[dict], sheet_rows: list[SheetRow]) -> MergeResult:
         grouped.setdefault((normalize_title(row.title), row.difficulty), []).append(row)
 
     result = MergeResult(data)
-    for key, rows in grouped.items():
+    # 反映先が決まった譜面（data の位置 → シートの行）と、追加する譜面
+    targets: dict[int, list[SheetRow]] = {}
+    new_rows: list[SheetRow] = []
+    for (title_key, difficulty), rows in grouped.items():
         row = rows[0]
         consts = sorted({r.const for r in rows})
         if len(consts) > 1:
             result.skipped.append((row.title, row.difficulty, f"スプレッドシート内で譜面定数が異なります {consts}"))
             continue
 
-        positions = index.get(key, [])
+        alias = alias_map.get(title_key)
+        lookup_key = (normalize_title(alias) if alias else title_key, difficulty)
+        positions = index.get(lookup_key, [])
+        if not positions:
+            if alias:
+                result.skipped.append((row.title, row.difficulty, f"辞書の変換先「{alias}」が score_const.json にありません"))
+            else:
+                new_rows.append(row)
+            continue
+
         if len(positions) > 1:
-            result.skipped.append((row.title, row.difficulty, f"突き合わせ先が {len(positions)} 件あります"))
-            continue
+            # 同名の譜面は、シートの譜面定数から求めたレベルで絞り込む
+            level = level_from_const(row.const)
+            positions = [position for position in positions if data[position]["level"] == level]
+            if len(positions) != 1:
+                reason = f"同名の譜面があり、レベル {level} で1つに絞り込めません（該当 {len(positions)} 件）"
+                result.skipped.append((row.title, row.difficulty, reason))
+                continue
+        targets.setdefault(positions[0], []).append(row)
 
-        if positions:
-            entry = data[positions[0]]
-            if entry["const"] != row.const:
-                result.updated.append((entry["title"], entry["difficulty"], entry["const"], row.const))
-                entry["const"] = row.const
+    for position, rows in targets.items():
+        # 辞書や絞り込みの結果、別々の曲が同じ譜面に当たった場合はどちらが正しいか決められない
+        if len(rows) > 1:
+            for row in rows:
+                result.skipped.append((row.title, row.difficulty, "ほかの曲と同じ譜面に突き合わせられました"))
             continue
+        entry = data[position]
+        const = rows[0].const
+        if entry["const"] != const:
+            result.updated.append((entry["title"], entry["difficulty"], entry["const"], const))
+            entry["const"] = const
 
+    for row in new_rows:
         added = {
             "title": row.title,
             "difficulty": row.difficulty,
@@ -231,6 +266,16 @@ def merge(existing: list[dict], sheet_rows: list[SheetRow]) -> MergeResult:
 
 def load_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def load_aliases(path: Path) -> dict[str, str]:
+    """曲名変換辞書を読み込む。中身が「曲名 → 曲名」の対応になっていなければ例外を送出する。"""
+    aliases = load_json(path)
+    if not isinstance(aliases, dict) or not all(
+        isinstance(src, str) and isinstance(dst, str) for src, dst in aliases.items()
+    ):
+        raise ValueError(f"{path.name} は「シート側の曲名: score_const.json 側の曲名」の形式で記載してください")
+    return aliases
 
 
 def write_json(path: Path, data: list[dict]) -> None:
@@ -267,7 +312,7 @@ def log_result(result: MergeResult) -> None:
 
 def run(dry_run: bool) -> None:
     existing = load_json(DST)
-    result = merge(existing, fetch_sheet_rows())
+    result = merge(existing, fetch_sheet_rows(), load_aliases(ALIASES_FILE))
     log_result(result)
 
     if dry_run:
