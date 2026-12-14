@@ -1,0 +1,208 @@
+"""scripts/update_score_const_from_sheet.py のテスト（実行: python -m unittest discover -s test -p "test_*.py"）"""
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import update_score_const_from_sheet as usfs  # noqa: E402
+from update_score_const_from_sheet import SheetRow  # noqa: E402
+
+# 実際のシートと同じく、表が空列を挟んで横に並んだ CSV
+SHEET_CSV = (
+    "曲名,難易度,ジャンル,旧,新定数,,曲名,難易度,ジャンル,旧,新定数\n"
+    "曲A,MASTER,オンゲキ,14.6,14.7,,曲B,EXPERT,VARIETY,-,14.0\n"
+    ",,,,,,\"曲C, 続き\",LUNATIC,LUNATIC,13.8,13.9\n"
+    "定数の色づけルール,,,,,,,,,,\n"
+    "曲D,MASTER,オンゲキ,13.0,-,,,,,,\n"
+)
+
+
+def entry(title: str, difficulty: str, level: str, const: float) -> dict:
+    return {"title": title, "difficulty": difficulty, "level": level, "const": const}
+
+
+class ParseSheetTest(unittest.TestCase):
+    def test_横に並んだ表をすべて読み取る(self):
+        rows = usfs.parse_sheet(SHEET_CSV)
+        self.assertEqual(
+            rows,
+            [
+                SheetRow("曲A", "Master", 14.7),
+                SheetRow("曲B", "Expert", 14.0),
+                SheetRow("曲C, 続き", "Lunatic", 13.9),
+            ],
+        )
+
+    def test_注記や新定数が数値でない行は読み飛ばす(self):
+        titles = [row.title for row in usfs.parse_sheet(SHEET_CSV)]
+        self.assertNotIn("定数の色づけルール", titles)
+        self.assertNotIn("曲D", titles)
+
+    def test_BOM付きでも読み取れる(self):
+        rows = usfs.parse_sheet("﻿" + SHEET_CSV)
+        self.assertEqual(len(rows), 3)
+
+    def test_見出しに曲名がない場合は例外(self):
+        with self.assertRaises(ValueError):
+            usfs.parse_sheet("タイトル,難易度,新定数\n曲A,MASTER,14.7\n")
+
+    def test_見出しに新定数がない表がある場合は例外(self):
+        with self.assertRaises(ValueError):
+            usfs.parse_sheet("曲名,難易度,新定数,,曲名,難易度\n")
+
+    def test_1件も読み取れない場合は例外(self):
+        with self.assertRaises(ValueError):
+            usfs.parse_sheet("曲名,難易度,ジャンル,旧,新定数\n")
+
+    def test_空のシートは例外(self):
+        with self.assertRaises(ValueError):
+            usfs.parse_sheet("")
+
+
+class NormalizeTitleTest(unittest.TestCase):
+    def test_表記ゆれを同一視する(self):
+        same_pairs = [
+            ("ＧＯ！ＧＯ！ラブリズム♥", "GO！GO！ラブリズム♥"),
+            ("Caliburne ～Story of the Legendary sword～", "Caliburne 〜Story of the Legendary sword〜"),
+            ("Mornin’Bell", "Mornin' Bell"),
+            ("キミは“見ていたね”？", 'キミは"見ていたね"？'),
+            ("Party 4U ''holy nite mix''", 'Party 4U "holy nite mix"'),
+            ("ミラージュ・フレイグランス", "ミラージュ･フレイグランス"),
+            ("RE Aoharu", "Re Aoharu"),
+        ]
+        for a, b in same_pairs:
+            with self.subTest(a=a, b=b):
+                self.assertEqual(usfs.normalize_title(a), usfs.normalize_title(b))
+
+    def test_異なる曲名は区別する(self):
+        self.assertNotEqual(usfs.normalize_title("Singularity"), usfs.normalize_title("Singularity -MJ-"))
+
+
+class LevelFromConstTest(unittest.TestCase):
+    def test_小数部が7以上ならプラスを付ける(self):
+        cases = {14.0: "14", 14.6: "14", 14.7: "14+", 14.9: "14+", 15.0: "15", 11.7: "11+"}
+        for const, level in cases.items():
+            with self.subTest(const=const):
+                self.assertEqual(usfs.level_from_const(const), level)
+
+
+class MergeTest(unittest.TestCase):
+    def test_既存の譜面は譜面定数だけを上書きする(self):
+        existing = [entry("曲Ａ", "Master", "14", 14.6)]
+        result = usfs.merge(existing, [SheetRow("曲A", "Master", 14.7)])
+
+        # 曲名・難易度・レベルは既存のまま
+        self.assertEqual(result.data, [entry("曲Ａ", "Master", "14", 14.7)])
+        self.assertEqual(result.updated, [("曲Ａ", "Master", 14.6, 14.7)])
+        self.assertEqual(result.added, [])
+
+    def test_既存のデータ自体は書き換えない(self):
+        existing = [entry("曲A", "Master", "14", 14.6)]
+        usfs.merge(existing, [SheetRow("曲A", "Master", 14.7)])
+        self.assertEqual(existing[0]["const"], 14.6)
+
+    def test_譜面定数が同じなら更新扱いにしない(self):
+        existing = [entry("曲A", "Master", "14", 14.6)]
+        result = usfs.merge(existing, [SheetRow("曲A", "Master", 14.6)])
+        self.assertEqual(result.data, existing)
+        self.assertEqual(result.updated, [])
+
+    def test_難易度が違えば別の譜面として扱う(self):
+        existing = [entry("曲A", "Expert", "12", 12.0)]
+        result = usfs.merge(existing, [SheetRow("曲A", "Master", 14.7)])
+        self.assertEqual(result.data[0], entry("曲A", "Expert", "12", 12.0))
+        self.assertEqual(result.added, [entry("曲A", "Master", "14+", 14.7)])
+
+    def test_ない譜面は末尾に追加する(self):
+        existing = [entry("曲A", "Master", "14", 14.6)]
+        result = usfs.merge(existing, [SheetRow("曲B", "Expert", 12.8), SheetRow("曲C", "Lunatic", 14.0)])
+        self.assertEqual(
+            result.data,
+            [
+                entry("曲A", "Master", "14", 14.6),
+                entry("曲B", "Expert", "12+", 12.8),
+                entry("曲C", "Lunatic", "14", 14.0),
+            ],
+        )
+
+    def test_突き合わせ先が複数ある場合は何もしない(self):
+        existing = [entry("同名曲", "Master", "12", 12.0), entry("同名曲", "Master", "11+", 11.7)]
+        result = usfs.merge(existing, [SheetRow("同名曲", "Master", 11.8)])
+        self.assertEqual(result.data, existing)
+        self.assertEqual(len(result.skipped), 1)
+
+    def test_シート内で譜面定数が食い違う場合は何もしない(self):
+        existing = [entry("曲A", "Master", "14", 14.6)]
+        rows = [SheetRow("曲A", "Master", 14.7), SheetRow("曲Ａ", "Master", 14.8)]
+        result = usfs.merge(existing, rows)
+        self.assertEqual(result.data, existing)
+        self.assertEqual(len(result.skipped), 1)
+
+    def test_シート内の重複が同じ譜面定数なら1件として扱う(self):
+        rows = [SheetRow("曲B", "Master", 14.7), SheetRow("曲Ｂ", "Master", 14.7)]
+        result = usfs.merge([], rows)
+        self.assertEqual(result.data, [entry("曲B", "Master", "14+", 14.7)])
+
+
+class RunTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dst = Path(tmp.name) / "score_const.json"
+        patcher = mock.patch.object(usfs, "DST", self.dst)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_with(self, existing: list[dict], rows: list[SheetRow], dry_run: bool = False) -> None:
+        usfs.write_json(self.dst, existing)
+        with mock.patch.object(usfs, "fetch_sheet_rows", return_value=rows):
+            usfs.run(dry_run)
+
+    def test_変更があれば書き換える(self):
+        self.run_with([entry("曲A", "Master", "14", 14.6)], [SheetRow("曲A", "Master", 14.7)])
+        self.assertEqual(usfs.load_json(self.dst), [entry("曲A", "Master", "14", 14.7)])
+
+    def test_書き出しはextract_score_constと同じ書式(self):
+        self.run_with([], [SheetRow("曲A", "Master", 14.0)])
+        expected = json.dumps([entry("曲A", "Master", "14", 14.0)], ensure_ascii=False, indent=2) + "\n"
+        self.assertEqual(self.dst.read_bytes().decode("utf-8"), expected)
+
+    def test_変更がなければ書き換えない(self):
+        existing = [entry("曲A", "Master", "14", 14.6)]
+        usfs.write_json(self.dst, existing)
+        mtime = self.dst.stat().st_mtime_ns
+        with mock.patch.object(usfs, "fetch_sheet_rows", return_value=[SheetRow("曲A", "Master", 14.6)]), \
+                mock.patch.object(usfs, "write_json") as write_json:
+            usfs.run(dry_run=False)
+        write_json.assert_not_called()
+        self.assertEqual(self.dst.stat().st_mtime_ns, mtime)
+
+    def test_dry_runでは書き換えない(self):
+        existing = [entry("曲A", "Master", "14", 14.6)]
+        self.run_with(existing, [SheetRow("曲A", "Master", 14.7)], dry_run=True)
+        self.assertEqual(usfs.load_json(self.dst), existing)
+
+    def test_取得に失敗した場合は書き換えずに終了コード1を返す(self):
+        existing = [entry("曲A", "Master", "14", 14.6)]
+        usfs.write_json(self.dst, existing)
+        with mock.patch.object(usfs, "fetch_csv", side_effect=RuntimeError("取得失敗")), \
+                self.assertLogs(usfs.logger, level="ERROR"):
+            self.assertEqual(usfs.main([]), 1)
+        self.assertEqual(usfs.load_json(self.dst), existing)
+
+
+class FetchSheetRowsTest(unittest.TestCase):
+    def test_全シートを取得して連結する(self):
+        with mock.patch.object(usfs, "fetch_csv", return_value=SHEET_CSV) as fetch_csv, \
+                self.assertLogs(usfs.logger, level="INFO"):
+            rows = usfs.fetch_sheet_rows()
+        self.assertEqual(fetch_csv.call_count, len(usfs.SHEETS))
+        self.assertEqual(len(rows), 3 * len(usfs.SHEETS))
+
+
+if __name__ == "__main__":
+    unittest.main()

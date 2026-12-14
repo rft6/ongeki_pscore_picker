@@ -1,0 +1,46 @@
+# Google スプレッドシートの譜面定数表から score_const.json を更新し、変更があればコミットする
+name: 譜面定数データの更新（スプレッドシート）
+
+on:
+  schedule:
+    # 毎日 04:00 (JST) に実行する
+    - cron: "0 19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# 同時に複数回実行されてコミットが競合しないようにする
+concurrency:
+  group: update-score-const-from-sheet
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: チェックアウト
+        uses: actions/checkout@v4
+
+      - name: Python のセットアップ
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: テスト
+        run: python -m unittest discover -s test -p "test_update_score_const_from_sheet.py"
+
+      - name: score_const.json の更新
+        run: python scripts/update_score_const_from_sheet.py
+
+      - name: 変更があればコミット
+        run: |
+          if git diff --quiet -- score_const.json; then
+            echo "score_const.json に変更はありません"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add score_const.json
+          git commit -m "譜面定数データをスプレッドシートから更新する"
+          git push

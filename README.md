@@ -60,7 +60,28 @@ javascript:(function(){var s=document.createElement('script');s.src='https://rft
 - ☆5 にしても枠の下限を超えられない譜面
 
 ## 譜面定数データの更新
-`score_const.json` は OngekiScoreLog の楽曲リストから作成する。Windows のタスクスケジューラーで毎日更新し、変更があればコミットして push する。
+`score_const.json` は GitHub Actions（`.github/workflows/update-score-const-from-sheet.yml`）で毎日 04:00 (JST) に、Google スプレッドシートの譜面定数表から更新する。変更があればコミットして push する。Actions の画面から手動でも実行できる。
+
+- 「11」〜「15+〜14+」シートの曲名・難易度・新定数を読み取る
+- 曲名と難易度で突き合わせ、既存の譜面は譜面定数のみを上書きする（曲名・難易度・レベルは変更しない）
+  - 曲名は全角・半角、引用符やチルダの種類、空白の有無、英字の大小の違いを無視して比較する
+- `score_const.json` にない譜面は追加する（レベルは譜面定数から求める。小数部が .7 以上なら「+」）
+- 同名曲など突き合わせ先が複数ある譜面や、シート内で譜面定数が食い違う譜面は何もしない
+- シートの構成が変わって読み取れない場合や取得に失敗した場合は `score_const.json` を書き換えない
+
+```
+python scripts/update_score_const_from_sheet.py            # score_const.json を更新（git 操作なし）
+python scripts/update_score_const_from_sheet.py --dry-run  # 取得と突き合わせのみ（書き込みなし）
+```
+
+### OngekiScoreLog からの作成（廃止）
+以前は OngekiScoreLog の楽曲リストから作成し、Windows のタスクスケジューラーで毎日更新していた。スプレッドシートで上書きした譜面定数を元に戻してしまうため現在は使用しない。登録済みの場合は削除する。
+
+```
+Unregister-ScheduledTask -TaskName ongeki-pscore-picker-update-score-const
+```
+
+以下は当時の手順。
 
 ### 手動で実行する
 ```
