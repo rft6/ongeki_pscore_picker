@@ -58,3 +58,34 @@ javascript:(function(){var s=document.createElement('script');s.src='https://rft
 - プラチナスコア枠に入っている譜面
 - 未プレイの譜面（プラチナスコアの理論値が分からないため）
 - ☆5 にしても枠の下限を超えられない譜面
+
+## 譜面定数データの更新
+`score_const.json` は OngekiScoreLog の楽曲リストから作成する。Windows のタスクスケジューラーで毎日更新し、変更があればコミットして push する。
+
+### 手動で実行する
+```
+python scripts/update_score_const.py            # 更新してコミット・push
+python scripts/update_score_const.py --dry-run  # 取得と抽出のみ（書き込み・git 操作なし）
+```
+
+- ログは `logs/update_score_const.log` に出力する
+- 自動コミットで手元の作業を巻き込まないよう、次の場合は何もせずに中断する
+  - `main` ブランチ以外をチェックアウトしている
+  - 未 push のコミットがある
+  - `score_const.json` に未コミットの変更がある
+- 1件も取得できなかった場合は `score_const.json` を書き換えない
+
+### タスクスケジューラーに登録する
+```
+pwsh -File scripts/register_update_task.ps1               # 毎日 04:00 に実行
+pwsh -File scripts/register_update_task.ps1 -Time 06:30   # 実行時刻を指定
+```
+
+- 実行時刻に PC が起動していなかった場合は、次に起動したときに実行する
+- git push には Git Credential Manager の認証情報を使うため、ログオン中のみ実行する
+- 削除: `Unregister-ScheduledTask -TaskName ongeki-pscore-picker-update-score-const`
+
+### テスト
+```
+python -m unittest discover -s test -p "test_*.py"
+```
