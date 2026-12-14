@@ -29854,5 +29854,83 @@
     "difficulty": "Master",
     "level": "15",
     "const": 15.0
+  },
+  {
+    "title": "妖々跋扈 ～ Who done it!",
+    "difficulty": "Master",
+    "level": "14+",
+    "const": 14.7
+  },
+  {
+    "title": "Nȳx",
+    "difficulty": "Master",
+    "level": "14+",
+    "const": 14.9
+  },
+  {
+    "title": "Singularity -technoplanet-",
+    "difficulty": "Master",
+    "level": "14+",
+    "const": 14.8
+  },
+  {
+    "title": "Singularity -ETIA-",
+    "difficulty": "Master",
+    "level": "14",
+    "const": 14.3
+  },
+  {
+    "title": "Singularity -MJ-",
+    "difficulty": "Master",
+    "level": "14",
+    "const": 14.1
+  },
+  {
+    "title": "L'epilogue",
+    "difficulty": "Master",
+    "level": "13+",
+    "const": 13.9
+  },
+  {
+    "title": "Singularity -technoplanet-",
+    "difficulty": "Expert",
+    "level": "13",
+    "const": 13.6
+  },
+  {
+    "title": "Nȳx",
+    "difficulty": "Expert",
+    "level": "12+",
+    "const": 12.7
+  },
+  {
+    "title": "ハートサーモグラフィ",
+    "difficulty": "Master",
+    "level": "12",
+    "const": 12.3
+  },
+  {
+    "title": "妖々跋扈 ～ Who done it!",
+    "difficulty": "Expert",
+    "level": "12",
+    "const": 12.3
+  },
+  {
+    "title": "Singularity -ETIA-",
+    "difficulty": "Expert",
+    "level": "11+",
+    "const": 11.7
+  },
+  {
+    "title": "Singularity -MJ-",
+    "difficulty": "Expert",
+    "level": "11+",
+    "const": 11.9
+  },
+  {
+    "title": "L'epilogue",
+    "difficulty": "Expert",
+    "level": "11",
+    "const": 11.6
   }
 ]
