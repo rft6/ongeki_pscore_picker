@@ -691,6 +691,15 @@ test('候補曲は指定した件数までに絞る', () => {
   assert.deepStrictEqual(candidates.map((music) => music.title), ['候補2', '候補1']);
 });
 
+test('件数を指定しない場合は、候補曲を20件までに絞る', () => {
+  // 13.7 と推測 ☆4 → ☆5（0.938）: +5 となる曲を 25 曲用意する
+  const scoreList = Array.from({ length: 25 }, (_, i) => createScoreMusic(`未登録曲${i}`, '13+', 975));
+  const { candidates } = pickCandidates(
+    scoreList, CANDIDATE_RATED_MUSIC, CANDIDATE_SCORE_CONST_LIST, RATE_TABLE,
+  );
+  assert.strictEqual(candidates.length, 20);
+});
+
 test('プラチナスコア枠が埋まっていない場合は、☆1以上にすれば合計値を増やせる', () => {
   const { lowerRate, candidates } = pickCandidates(
     [createScoreMusic('候補3', '14', 900)], [], CANDIDATE_SCORE_CONST_LIST, RATE_TABLE,
