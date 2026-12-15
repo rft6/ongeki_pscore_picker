@@ -300,7 +300,7 @@ class RunTest(unittest.TestCase):
         self.run_with([entry("曲名ー", "Master", "12", 12.3)], [SheetRow("曲名", "Master", 12.4)])
         self.assertEqual(usfs.load_json(self.dst), [entry("曲名ー", "Master", "12", 12.4)])
 
-    def test_書き出しはextract_score_constと同じ書式(self):
+    def test_書き出しの書式(self):
         self.run_with([], [SheetRow("曲A", "Master", 14.0)])
         expected = json.dumps([entry("曲A", "Master", "14", 14.0)], ensure_ascii=False, indent=2) + "\n"
         self.assertEqual(self.dst.read_bytes().decode("utf-8"), expected)

@@ -72,50 +72,17 @@ javascript:(function(){var s=document.createElement('script');s.src='https://rft
 - 同名の譜面を1つに絞り込めない譜面や、シート内で譜面定数が食い違う譜面は何もしない
 - シートの構成が変わって読み取れない場合や取得に失敗した場合は `score_const.json` を書き換えない
 
+```
+python scripts/update_score_const_from_sheet.py            # score_const.json を更新（git 操作なし）
+python scripts/update_score_const_from_sheet.py --dry-run  # 取得と突き合わせのみ（書き込みなし）
+```
+
 ### 曲 ID
 `score_const.json` の各譜面には曲ごとの ID（`id`）を振っている。同じ曲の難易度違いの譜面は同じ ID になる。
 
 - 追加する譜面には、新しい曲 ID を曲名ごとに振る（最大の ID の次の番号から）
 - 既存の曲への難易度の追加（曲名が同じで ID が1つに決まる場合）は、その曲の ID を使う
 - ID のない譜面がある場合は更新せずに失敗する
-- シートの構成が変わって読み取れない場合や取得に失敗した場合は `score_const.json` を書き換えない
-
-```
-python scripts/update_score_const_from_sheet.py            # score_const.json を更新（git 操作なし）
-python scripts/update_score_const_from_sheet.py --dry-run  # 取得と突き合わせのみ（書き込みなし）
-```
-
-### OngekiScoreLog からの作成（廃止）
-以前は OngekiScoreLog の楽曲リストから作成し、Windows のタスクスケジューラーで毎日更新していた。スプレッドシートで上書きした譜面定数を元に戻してしまうため現在は使用しない。登録済みの場合は削除する。
-
-```
-Unregister-ScheduledTask -TaskName ongeki-pscore-picker-update-score-const
-```
-
-以下は当時の手順。
-
-### 手動で実行する
-```
-python scripts/update_score_const.py            # 更新してコミット・push
-python scripts/update_score_const.py --dry-run  # 取得と抽出のみ（書き込み・git 操作なし）
-```
-
-- ログは `logs/update_score_const.log` に出力する
-- 自動コミットで手元の作業を巻き込まないよう、次の場合は何もせずに中断する
-  - `main` ブランチ以外をチェックアウトしている
-  - 未 push のコミットがある
-  - `score_const.json` に未コミットの変更がある
-- 1件も取得できなかった場合は `score_const.json` を書き換えない
-
-### タスクスケジューラーに登録する
-```
-pwsh -File scripts/register_update_task.ps1               # 毎日 04:00 に実行
-pwsh -File scripts/register_update_task.ps1 -Time 06:30   # 実行時刻を指定
-```
-
-- 実行時刻に PC が起動していなかった場合は、次に起動したときに実行する
-- git push には Git Credential Manager の認証情報を使うため、ログオン中のみ実行する
-- 削除: `Unregister-ScheduledTask -TaskName ongeki-pscore-picker-update-score-const`
 
 ### テスト
 ```

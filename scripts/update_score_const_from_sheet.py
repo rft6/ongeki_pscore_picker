@@ -336,7 +336,7 @@ def load_aliases(path: Path) -> dict[str, str | int]:
 
 
 def write_json(path: Path, data: list[dict]) -> None:
-    """extract_score_const.py と同じ書式で書き出す。"""
+    """score_const.json の書式（UTF-8・インデント2・末尾改行・LF）で書き出す。"""
     path.write_text(
         json.dumps(data, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
