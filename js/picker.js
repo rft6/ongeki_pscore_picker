@@ -64,6 +64,10 @@
   // 表示する候補曲の件数
   const CANDIDATE_LIMIT = 10;
 
+  // ソロバージョンの曲名の末尾（例: "STARTLINER -星咲 あかりソロver.-" の " -星咲 あかりソロver.-"）
+  // ソロバージョンはプラチナスコアの対象とならないため、候補曲を選ぶ際は元曲として扱う
+  const SOLO_VERSION_SUFFIX_PATTERN = /\s*-[^-]+ソロver\.-$/;
+
   // 候補曲の表示パネルの要素ID
   const RESULT_PANEL_ID = 'ongeki-pscore-picker-result';
 
@@ -582,6 +586,35 @@
   }
 
   /**
+   * ソロバージョンの曲名を元曲の曲名に変換する
+   * @param {string} title 曲名（例: "STARTLINER -星咲 あかりソロver.-"）
+   * @returns {string} 元曲の曲名（例: "STARTLINER"）。ソロバージョンでなければそのまま返す
+   */
+  function toBaseTitle(title) {
+    return title.replace(SOLO_VERSION_SUFFIX_PATTERN, '');
+  }
+
+  /**
+   * ソロバージョンの曲を元曲として扱い、同じ譜面の曲情報を1つにまとめる
+   * 元曲と各ソロバージョンのうち、プラチナスコアが最も高いものを元曲のスコアとする（未プレイは最も低いとみなす）
+   * @param {object[]} scoreList 曲情報の配列（fetchMusicScoreList の結果）
+   * @returns {object[]} 曲名を元曲に揃え、同じ譜面を1つにまとめた曲情報の配列（初めて現れた順）
+   */
+  function mergeSoloVersions(scoreList) {
+    const scoreOf = (music) => music.platinumScore ?? -Infinity;
+    const merged = new Map();
+    scoreList.forEach((music) => {
+      const baseMusic = { ...music, title: toBaseTitle(music.title) };
+      const key = musicKey(baseMusic);
+      const current = merged.get(key);
+      if (!current || scoreOf(baseMusic) > scoreOf(current)) {
+        merged.set(key, baseMusic);
+      }
+    });
+    return [...merged.values()];
+  }
+
+  /**
    * 候補を探す曲の譜面定数を決める
    * 譜面定数データで1つに決まらない場合は、レートを高く見積もらないよう候補の中で最も低い譜面定数とする
    * @param {object[]} scoreConstList 譜面定数データ
@@ -662,7 +695,8 @@
   /**
    * プラチナスコア枠の合計値を増やせる曲の候補を、上げやすい順に求める
    * 上げやすさは、枠の下限のレート値を超えるまでに必要なプラチナスコアの少なさとする。
-   * 同じ場合はプラチナスコアの理論値が大きい順、それも同じ場合は合計値の上昇量が大きい順とする
+   * 同じ場合はプラチナスコアの理論値が大きい順、それも同じ場合は合計値の上昇量が大きい順とする。
+   * ソロバージョンの曲は元曲として扱う
    * @param {object[]} scoreList 全難易度の曲情報（fetchMusicScoreList の結果）
    * @param {object[]} ratedMusic プラチナスコア枠の曲（calcPlatinumRates の結果）
    * @param {object[]} scoreConstList 譜面定数データ
@@ -678,7 +712,7 @@
 
     const platinumKeys = new Set(ratedMusic.map(musicKey));
     const candidates = [];
-    scoreList.forEach((music) => {
+    mergeSoloVersions(scoreList).forEach((music) => {
       if (platinumKeys.has(musicKey(music))) {
         return;
       }
@@ -999,6 +1033,8 @@
       calcPlatinumRates,
       calcLowerRate,
       calcRequiredScore,
+      toBaseTitle,
+      mergeSoloVersions,
       resolveScoreConst,
       calcPlatinumTarget,
       findSkippableDifficulties,

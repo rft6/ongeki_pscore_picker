@@ -28,6 +28,8 @@ const {
   fetchMusicScoreList,
   calcLowerRate,
   calcRequiredScore,
+  toBaseTitle,
+  mergeSoloVersions,
   resolveScoreConst,
   calcPlatinumTarget,
   pickCandidates,
@@ -698,6 +700,53 @@ test('プラチナスコア枠が埋まっていない場合は、☆1以上に�
   assert.deepStrictEqual(
     candidates.map(({ title, targetStars, requiredScore, scoreGap, rateGain }) => ({ title, targetStars, requiredScore, scoreGap, rateGain })),
     [{ title: '候補3', targetStars: 1, requiredScore: 940, scoreGap: 40, rateGain: 0.196 }],
+  );
+});
+
+test('ソロバージョンの曲名を元曲の曲名に変換する', () => {
+  assert.strictEqual(toBaseTitle('STARTLINER -星咲 あかりソロver.-'), 'STARTLINER');
+  // 曲名とソロバージョン表記の間の空白が複数でも取り除く
+  assert.strictEqual(toBaseTitle('めんどーい！やっほーい！ともだち！  -井之原 小星ソロver.-'), 'めんどーい！やっほーい！ともだち！');
+  assert.strictEqual(toBaseTitle('Dramatic…？ -星咲 あかりソロver.-'), 'Dramatic…？');
+  // ソロバージョンでない曲名はそのまま
+  assert.strictEqual(toBaseTitle('STARTLINER'), 'STARTLINER');
+  assert.strictEqual(toBaseTitle('Geki Geki!! 激闘Break Out!!'), 'Geki Geki!! 激闘Break Out!!');
+});
+
+test('ソロバージョンを元曲にまとめ、最も高いプラチナスコアを元曲のスコアとする', () => {
+  const merged = mergeSoloVersions([
+    createScoreMusic('候補1', '13', 950),
+    createScoreMusic('候補1 -星咲 あかりソロver.-', '13', 979),
+    createScoreMusic('候補1 -藤沢 柚子ソロver.-', '13', null),
+    createScoreMusic('候補2 -三角 葵ソロver.-', '13', null),
+    createScoreMusic('候補2', '13', null),
+    createScoreMusic('候補3', '14', 900),
+  ]);
+  assert.deepStrictEqual(
+    merged.map(({ title, platinumScore }) => ({ title, platinumScore })),
+    [
+      { title: '候補1', platinumScore: 979 },
+      // 全て未プレイの場合は1つにまとめるだけ
+      { title: '候補2', platinumScore: null },
+      { title: '候補3', platinumScore: 900 },
+    ],
+  );
+});
+
+test('ソロバージョンの曲は元曲として候補曲を求める', () => {
+  const { candidates } = pickCandidates(
+    [
+      // 元曲より高いソロバージョンのスコア（☆4）を使い、元曲の譜面定数（13.5）で求める
+      createScoreMusic('候補2', '13', 950),
+      createScoreMusic('候補2 -星咲 あかりソロver.-', '13', 979),
+      // 元曲が枠内にあるため、ソロバージョンも対象外
+      createScoreMusic('枠内曲 -藤沢 柚子ソロver.-', '13', 979),
+    ],
+    CANDIDATE_RATED_MUSIC, CANDIDATE_SCORE_CONST_LIST, RATE_TABLE,
+  );
+  assert.deepStrictEqual(
+    candidates.map(({ title, const: scoreConst, constSource, stars, scoreGap }) => ({ title, const: scoreConst, constSource, stars, scoreGap })),
+    [{ title: '候補2', const: 13.5, constSource: 'data', stars: 4, scoreGap: 1 }],
   );
 });
 
