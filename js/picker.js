@@ -742,9 +742,37 @@
   }
 
   /**
+   * 既に枠の下限を超えている（枠内の）曲が、☆を1つ増やした場合の目標を求める
+   * 枠内の曲は自身のレート値が置き換わるため、合計値の上昇量は現在のレート値との差となる
+   * @param {object} music 曲情報
+   * @param {number} scoreConst 譜面定数
+   * @param {object[]} rateTable プラチナスコアのレート値表
+   * @param {number} stars 現在の☆の数（0〜4）
+   * @param {number} currentRate 現在のレート値
+   * @returns {object|null} calcPlatinumTarget と同じ形式の目標（レート値を求められない場合は null）
+   */
+  function calcNextStarTarget(music, scoreConst, rateTable, stars, currentRate) {
+    const targetStars = stars + 1;
+    const targetRate = findPlatinumRate(rateTable, scoreConst, targetStars);
+    if (targetRate === null) {
+      return null;
+    }
+    const requiredScore = calcRequiredScore(music.platinumMaxScore, targetStars);
+    return {
+      targetStars,
+      targetRate,
+      requiredScore,
+      scoreGap: requiredScore - music.platinumScore,
+      // レート値は小数第3位までのため、誤差を丸める
+      rateGain: Math.round((targetRate - currentRate) * 1000) / 1000,
+    };
+  }
+
+  /**
    * ☆5にすれば枠の合計値を増やせる（レートを更新できる）譜面定数のうち、最も低い譜面定数の曲を求める
    * 既に☆5の曲と未プレイの曲（理論値が分からないため）は対象外とする。
    * プラチナスコア枠内の曲も、☆5にすれば合計値が増えるため対象とする。
+   * 目標は候補曲と同じく枠の下限を超えるのに必要な☆の数とし、既に下限を超えている（枠内の）曲は☆を1つ増やした場合とする。
    * 並び順はプラチナスコアの理論値が大きい順とする。ソロバージョンの曲は元曲として扱う
    * @param {object[]} scoreList 全難易度の曲情報（fetchMusicScoreList の結果）
    * @param {object[]} scoreConstList 譜面定数データ
@@ -764,18 +792,20 @@
       if (resolved === null) {
         return;
       }
-      const maxRate = findPlatinumRate(rateTable, resolved.scoreConst, PLATINUM_STAR_MAX);
-      if (maxRate === null || maxRate <= lowerRate) {
+      // ☆5にしても枠の下限を超えない曲は、calcPlatinumTarget が null を返すため対象外となる
+      const currentRate = findPlatinumRate(rateTable, resolved.scoreConst, stars);
+      const target = currentRate !== null && currentRate > lowerRate
+        ? calcNextStarTarget(music, resolved.scoreConst, rateTable, stars, currentRate)
+        : calcPlatinumTarget(music, resolved.scoreConst, rateTable, lowerRate);
+      if (target === null) {
         return;
       }
-      const requiredScore = calcRequiredScore(music.platinumMaxScore, PLATINUM_STAR_MAX);
       targets.push({
         ...music,
         const: resolved.scoreConst,
         constSource: resolved.constSource,
         stars,
-        requiredScore,
-        scoreGap: requiredScore - music.platinumScore,
+        ...target,
       });
     });
     if (targets.length === 0) {
@@ -819,30 +849,40 @@
     const cellStyle = 'border:1px solid #ccc;padding:4px 6px;white-space:nowrap;';
 
     /**
-     * 見出し行と各行の文字列から表を作る（2列目の曲名は長いため折り返しを許可する）
-     * @param {string[]} labels 見出し
-     * @param {string[][]} rows 各行のセルの文字列
+     * 曲の一覧の表を作る（候補曲と最低譜面定数の曲で同じ列とする）
+     * @param {object[]} musicList 曲の配列（pickCandidates・pickLowestConstMusic の結果）
      * @returns {HTMLTableElement} 表
      */
-    const createTable = (labels, rows) => {
+    const createMusicTable = (musicList) => {
       const table = create('table', undefined, 'border-collapse:collapse;margin-top:8px;');
       const header = create('tr');
-      labels.forEach((label) => header.appendChild(create('th', label, `${cellStyle}background:#eee;`)));
+      ['#', '曲名', '難易度', 'レベル', '譜面定数', '現在', '目標', '必要Pスコア', '目標レート'].forEach((label) => {
+        header.appendChild(create('th', label, `${cellStyle}background:#eee;`));
+      });
       table.appendChild(header);
-      rows.forEach((cells) => {
+
+      musicList.forEach((music, index) => {
         const row = create('tr');
-        cells.forEach((text, column) => {
+        [
+          String(index + 1),
+          music.title,
+          music.difficulty,
+          music.level,
+          // 推測値には「?」を付ける
+          `${music.const.toFixed(1)}${music.constSource === 'estimated' ? '?' : ''}`,
+          `☆${music.stars} ${music.platinumScore.toLocaleString()} / ${music.platinumMaxScore.toLocaleString()}`,
+          `☆${music.targetStars} ${music.requiredScore.toLocaleString()}`,
+          `+${music.scoreGap.toLocaleString()}`,
+          // 到達時の曲のレート値と、枠の合計値の上昇量
+          `${music.targetRate.toFixed(3)} (+${music.rateGain.toFixed(3)})`,
+        ].forEach((text, column) => {
+          // 曲名は長いため折り返しを許可する
           row.appendChild(create('td', text, column === 1 ? cellStyle.replace('white-space:nowrap;', '') : cellStyle));
         });
         table.appendChild(row);
       });
       return table;
     };
-
-    // 譜面定数の表示（推測値には「?」を付ける）
-    const formatConst = (music) => `${music.const.toFixed(1)}${music.constSource === 'estimated' ? '?' : ''}`;
-    // 現在の☆の数とプラチナスコア（現在値 / 理論値）の表示
-    const formatCurrent = (music) => `☆${music.stars} ${music.platinumScore.toLocaleString()} / ${music.platinumMaxScore.toLocaleString()}`;
 
     const panel = create('div', undefined, 'position:fixed;inset:10px;z-index:2147483647;overflow:auto;'
       + 'background:#fff;color:#000;border:2px solid #333;border-radius:8px;padding:12px;font-size:13px;'
@@ -860,43 +900,18 @@
     if (candidates.length === 0) {
       panel.appendChild(create('div', '枠の合計値を増やせる曲が見つかりませんでした。', 'margin-top:8px;'));
     } else {
-      panel.appendChild(createTable(
-        ['#', '曲名', '難易度', 'レベル', '譜面定数', '現在', '目標', '必要Pスコア', '目標レート'],
-        candidates.map((music, index) => [
-          String(index + 1),
-          music.title,
-          music.difficulty,
-          music.level,
-          formatConst(music),
-          formatCurrent(music),
-          `☆${music.targetStars} ${music.requiredScore.toLocaleString()}`,
-          `+${music.scoreGap.toLocaleString()}`,
-          // 到達時の曲のレート値と、枠の合計値の上昇量
-          `${music.targetRate.toFixed(3)} (+${music.rateGain.toFixed(3)})`,
-        ]),
-      ));
+      panel.appendChild(createMusicTable(candidates));
     }
 
     // 候補曲の下に、レートを更新できる最も低い譜面定数の曲を別の表で表示する
     const lowestTitle = lowestConst.scoreConst === null
-      ? 'レート更新可能な最低譜面定数の曲'
-      : `レート更新可能な最低譜面定数の曲（譜面定数 ${lowestConst.scoreConst.toFixed(1)}）`;
+      ? '最低譜面定数のPスコア理論値降順'
+      : `最低譜面定数のPスコア理論値降順（譜面定数 ${lowestConst.scoreConst.toFixed(1)}）`;
     panel.appendChild(create('div', lowestTitle, 'font-size:16px;font-weight:bold;margin-top:16px;'));
     if (lowestConst.musicList.length === 0) {
       panel.appendChild(create('div', '☆5にしてレートを更新できる曲が見つかりませんでした。', 'margin-top:8px;'));
     } else {
-      panel.appendChild(createTable(
-        ['#', '曲名', '難易度', 'レベル', '譜面定数', '現在', '☆5まで'],
-        lowestConst.musicList.map((music, index) => [
-          String(index + 1),
-          music.title,
-          music.difficulty,
-          music.level,
-          formatConst(music),
-          formatCurrent(music),
-          `+${music.scoreGap.toLocaleString()}`,
-        ]),
-      ));
+      panel.appendChild(createMusicTable(lowestConst.musicList));
     }
 
     document.body.appendChild(panel);

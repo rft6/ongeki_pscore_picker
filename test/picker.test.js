@@ -809,12 +809,33 @@ test('レートを更新できる最も低い譜面定数の曲を、プラチ�
   );
   assert.strictEqual(result.scoreConst, 12.7);
   assert.deepStrictEqual(
-    result.musicList.map(({ title, const: scoreConst, constSource, stars, requiredScore, scoreGap }) => (
-      { title, const: scoreConst, constSource, stars, requiredScore, scoreGap })),
+    result.musicList.map(({ title, const: scoreConst, constSource, stars, targetStars, targetRate, requiredScore, scoreGap, rateGain }) => (
+      { title, const: scoreConst, constSource, stars, targetStars, targetRate, requiredScore, scoreGap, rateGain })),
     [
-      { title: '低定数3', const: 12.7, constSource: 'data', stars: 4, requiredScore: 2940, scoreGap: 20 },
-      { title: '低定数2', const: 12.7, constSource: 'data', stars: 2, requiredScore: 1960, scoreGap: 60 },
-      { title: '低定数1', const: 12.7, constSource: 'data', stars: 0, requiredScore: 980, scoreGap: 80 },
+      // 目標は候補曲と同じく、枠の下限を超えるのに必要な☆の数（☆4 0.645 では足りず ☆5 0.806）
+      { title: '低定数3', const: 12.7, constSource: 'data', stars: 4, targetStars: 5, targetRate: 0.806, requiredScore: 2940, scoreGap: 20, rateGain: 0.006 },
+      { title: '低定数2', const: 12.7, constSource: 'data', stars: 2, targetStars: 5, targetRate: 0.806, requiredScore: 1960, scoreGap: 60, rateGain: 0.006 },
+      { title: '低定数1', const: 12.7, constSource: 'data', stars: 0, targetStars: 5, targetRate: 0.806, requiredScore: 980, scoreGap: 80, rateGain: 0.006 },
+    ],
+  );
+});
+
+test('最低譜面定数の曲の目標は、枠の下限を超える☆の数とし、既に超えている曲は☆を1つ増やした場合とする', () => {
+  const result = pickLowestConstMusic(
+    [
+      // ☆4（0.645）で既に下限 0.6 を超えている（枠内の）曲は、☆5（0.806）で自身のレート値との差だけ増える
+      createLowestMusic('低定数1', 'EXPERT', '12+', 975, 1000),
+      // ☆2（0.322）→ ☆3（0.483）では足りず、☆4（0.645）で下限を超える
+      createLowestMusic('低定数2', 'EXPERT', '12+', 1900, 2000),
+    ],
+    LOWEST_SCORE_CONST_LIST, RATE_TABLE, 0.6,
+  );
+  assert.deepStrictEqual(
+    result.musicList.map(({ title, targetStars, targetRate, requiredScore, scoreGap, rateGain }) => (
+      { title, targetStars, targetRate, requiredScore, scoreGap, rateGain })),
+    [
+      { title: '低定数2', targetStars: 4, targetRate: 0.645, requiredScore: 1940, scoreGap: 40, rateGain: 0.045 },
+      { title: '低定数1', targetStars: 5, targetRate: 0.806, requiredScore: 980, scoreGap: 5, rateGain: 0.161 },
     ],
   );
 });
@@ -900,10 +921,13 @@ test('候補曲の下に、レートを更新できる最も低い譜面定数�
     const rows = [...tables[1].querySelectorAll('tr')].slice(1)
       .map((row) => [...row.querySelectorAll('td')].map((cell) => cell.textContent));
     assert.deepStrictEqual(rows, [
-      ['1', '未登録曲', 'EXPERT', '12+', '12.7?', '☆2 1,900 / 2,000', '+60'],
-      ['2', '低定数1', 'EXPERT', '12+', '12.7', '☆0 900 / 1,000', '+80'],
+      ['1', '未登録曲', 'EXPERT', '12+', '12.7?', '☆2 1,900 / 2,000', '☆5 1,960', '+60', '0.806 (+0.006)'],
+      ['2', '低定数1', 'EXPERT', '12+', '12.7', '☆0 900 / 1,000', '☆5 980', '+80', '0.806 (+0.006)'],
     ]);
-    assert.ok(panel.textContent.includes('レート更新可能な最低譜面定数の曲（譜面定数 12.7）'));
+    // 列は候補曲の表と同じ
+    const labels = (table) => [...table.querySelectorAll('th')].map((cell) => cell.textContent);
+    assert.deepStrictEqual(labels(tables[1]), labels(tables[0]));
+    assert.ok(panel.textContent.includes('最低譜面定数のPスコア理論値降順（譜面定数 12.7）'));
   } finally {
     globalThis.document = originalDocument;
   }
