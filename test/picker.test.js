@@ -902,7 +902,7 @@ test('レートを更新できる曲が無い場合は、譜面定数を null �
   );
 });
 
-test('候補曲の下に、レートを更新できる最も低い譜面定数の曲を別の表で表示する', () => {
+test('候補曲の下に、レートを更新できる最も低い譜面定数の曲を同じ表の別の区画で表示する', () => {
   const originalDocument = globalThis.document;
   globalThis.document = new JSDOM('<!DOCTYPE html><body></body>').window.document;
   try {
@@ -916,18 +916,22 @@ test('候補曲の下に、レートを更新できる最も低い譜面定数�
     showCandidates(lowerRate, candidates, [], lowestConst);
 
     const panel = document.getElementById('ongeki-pscore-picker-result');
-    const tables = panel.querySelectorAll('table');
-    assert.strictEqual(tables.length, 2);
-    const rows = [...tables[1].querySelectorAll('tr')].slice(1)
-      .map((row) => [...row.querySelectorAll('td')].map((cell) => cell.textContent));
-    assert.deepStrictEqual(rows, [
+    // 列幅を揃えるため、1つの表の中で区画（tbody）を分ける
+    assert.strictEqual(panel.querySelectorAll('table').length, 1);
+    const sections = panel.querySelectorAll('table > tbody');
+    assert.strictEqual(sections.length, 2);
+    const cellTexts = (row) => [...row.querySelectorAll('td')].map((cell) => cell.textContent);
+    const [titleRow, headerRow, ...dataRows] = sections[1].querySelectorAll('tr');
+    // 見出しは全ての列にまたがる
+    assert.deepStrictEqual(cellTexts(titleRow), ['最低譜面定数のPスコア理論値降順（譜面定数 12.7）']);
+    assert.strictEqual(titleRow.querySelector('td').colSpan, 9);
+    assert.deepStrictEqual(dataRows.map(cellTexts), [
       ['1', '未登録曲', 'EXPERT', '12+', '12.7?', '☆2 1,900 / 2,000', '☆5 1,960', '+60', '0.806 (+0.006)'],
       ['2', '低定数1', 'EXPERT', '12+', '12.7', '☆0 900 / 1,000', '☆5 980', '+80', '0.806 (+0.006)'],
     ]);
-    // 列は候補曲の表と同じ
-    const labels = (table) => [...table.querySelectorAll('th')].map((cell) => cell.textContent);
-    assert.deepStrictEqual(labels(tables[1]), labels(tables[0]));
-    assert.ok(panel.textContent.includes('最低譜面定数のPスコア理論値降順（譜面定数 12.7）'));
+    // 列は候補曲の区画と同じ
+    const labels = (row) => [...row.querySelectorAll('th')].map((cell) => cell.textContent);
+    assert.deepStrictEqual(labels(headerRow), labels(sections[0].querySelector('tr')));
   } finally {
     globalThis.document = originalDocument;
   }
@@ -959,7 +963,8 @@ test('候補曲の一覧をパネルに表示し、閉じるボタンで消せ�
 
     const panels = document.querySelectorAll('#ongeki-pscore-picker-result');
     assert.strictEqual(panels.length, 1);
-    const rows = [...panels[0].querySelectorAll('tr')].slice(1)
+    // 候補曲の区画（最初の tbody）の見出し行を除いた行
+    const rows = [...panels[0].querySelector('tbody').querySelectorAll('tr')].slice(1)
       .map((row) => [...row.querySelectorAll('td')].map((cell) => cell.textContent));
     assert.deepStrictEqual(rows[0], ['1', '候補2', 'EXPERT', '13', '13.5', '☆4 979 / 1,000', '☆5 980', '+1', '0.911 (+0.111)']);
     assert.deepStrictEqual(rows[2].slice(3, 5), ['13+', '13.7?']);

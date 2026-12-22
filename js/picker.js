@@ -828,7 +828,7 @@
    * @param {object[]} candidates 候補曲の配列（pickCandidates の結果）
    * @param {string[]} notes 補足メッセージ
    * @param {{scoreConst: number|null, musicList: object[]}} lowestConst
-   *   レートを更新できる最も低い譜面定数の曲（pickLowestConstMusic の結果）。候補曲の下に別の表で表示する
+   *   レートを更新できる最も低い譜面定数の曲（pickLowestConstMusic の結果）。候補曲の下に別の区画で表示する
    */
   function showCandidates(lowerRate, candidates, notes, lowestConst = { scoreConst: null, musicList: [] }) {
     const existing = document.getElementById(RESULT_PANEL_ID);
@@ -848,18 +848,41 @@
     };
     const cellStyle = 'border:1px solid #ccc;padding:4px 6px;white-space:nowrap;';
 
+    const columnLabels = ['#', '曲名', '難易度', 'レベル', '譜面定数', '現在', '目標', '必要Pスコア', '目標レート'];
+
+    // 候補曲と最低譜面定数の曲は、列幅を揃えるため1つの表にまとめ、区画（tbody）を分けて表示する
+    const table = create('table', undefined, 'border-collapse:collapse;margin-top:8px;');
+
     /**
-     * 曲の一覧の表を作る（候補曲と最低譜面定数の曲で同じ列とする）
+     * 表に曲の一覧の区画を追加する
+     * @param {string|null} title 区画の見出し（null の場合は見出しを付けない）
      * @param {object[]} musicList 曲の配列（pickCandidates・pickLowestConstMusic の結果）
-     * @returns {HTMLTableElement} 表
+     * @param {string} emptyMessage 曲が無い場合に表示するメッセージ
      */
-    const createMusicTable = (musicList) => {
-      const table = create('table', undefined, 'border-collapse:collapse;margin-top:8px;');
+    const appendMusicSection = (title, musicList, emptyMessage) => {
+      const section = create('tbody');
+      // 見出しやメッセージは、表の全ての列にまたがる1つのセルに表示する
+      const appendWideRow = (text, style) => {
+        const cell = create('td', text, style);
+        cell.colSpan = columnLabels.length;
+        const row = create('tr');
+        row.appendChild(cell);
+        section.appendChild(row);
+      };
+      if (title !== null) {
+        appendWideRow(title, 'padding:16px 0 6px;font-size:16px;font-weight:bold;');
+      }
+      if (musicList.length === 0) {
+        appendWideRow(emptyMessage, 'padding:4px 0;');
+        table.appendChild(section);
+        return;
+      }
+
       const header = create('tr');
-      ['#', '曲名', '難易度', 'レベル', '譜面定数', '現在', '目標', '必要Pスコア', '目標レート'].forEach((label) => {
+      columnLabels.forEach((label) => {
         header.appendChild(create('th', label, `${cellStyle}background:#eee;`));
       });
-      table.appendChild(header);
+      section.appendChild(header);
 
       musicList.forEach((music, index) => {
         const row = create('tr');
@@ -879,9 +902,9 @@
           // 曲名は長いため折り返しを許可する
           row.appendChild(create('td', text, column === 1 ? cellStyle.replace('white-space:nowrap;', '') : cellStyle));
         });
-        table.appendChild(row);
+        section.appendChild(row);
       });
-      return table;
+      table.appendChild(section);
     };
 
     const panel = create('div', undefined, 'position:fixed;inset:10px;z-index:2147483647;overflow:auto;'
@@ -897,23 +920,15 @@
     panel.appendChild(create('div', `枠の下限レート: ${lowerRate.toFixed(3)}`));
     notes.forEach((note) => panel.appendChild(create('div', `※ ${note}`, 'color:#a00;')));
 
-    if (candidates.length === 0) {
-      panel.appendChild(create('div', '枠の合計値を増やせる曲が見つかりませんでした。', 'margin-top:8px;'));
-    } else {
-      panel.appendChild(createMusicTable(candidates));
-    }
+    appendMusicSection(null, candidates, '枠の合計値を増やせる曲が見つかりませんでした。');
 
-    // 候補曲の下に、レートを更新できる最も低い譜面定数の曲を別の表で表示する
+    // 候補曲の下に、レートを更新できる最も低い譜面定数の曲を別の区画で表示する
     const lowestTitle = lowestConst.scoreConst === null
       ? '最低譜面定数のPスコア理論値降順'
       : `最低譜面定数のPスコア理論値降順（譜面定数 ${lowestConst.scoreConst.toFixed(1)}）`;
-    panel.appendChild(create('div', lowestTitle, 'font-size:16px;font-weight:bold;margin-top:16px;'));
-    if (lowestConst.musicList.length === 0) {
-      panel.appendChild(create('div', '☆5にしてレートを更新できる曲が見つかりませんでした。', 'margin-top:8px;'));
-    } else {
-      panel.appendChild(createMusicTable(lowestConst.musicList));
-    }
+    appendMusicSection(lowestTitle, lowestConst.musicList, '☆5にしてレートを更新できる曲が見つかりませんでした。');
 
+    panel.appendChild(table);
     document.body.appendChild(panel);
   }
 
