@@ -33,6 +33,7 @@ const {
   resolveScoreConst,
   calcPlatinumTarget,
   pickCandidates,
+  pickLowestConstMusic,
   showCandidates,
   findSkippableDifficulties,
   showProgress,
@@ -767,6 +768,158 @@ test('プラチナスコア枠のレートを計算できない場合は候補�
     RATE_TABLE,
   );
   assert.deepStrictEqual(result, { lowerRate: null, candidates: [] });
+});
+
+// 最低譜面定数の曲のテスト用の譜面定数データ（曲名は架空）
+// 枠の下限 0.8 の場合、☆5 のレート値が下限を超える最も低い譜面定数は 12.7（0.806）
+const LOWEST_SCORE_CONST_LIST = [
+  { title: '低定数1', difficulty: 'Expert', level: '12+', const: 12.7 },
+  { title: '低定数2', difficulty: 'Expert', level: '12+', const: 12.7 },
+  { title: '低定数3', difficulty: 'Master', level: '12+', const: 12.7 },
+  { title: '☆5曲', difficulty: 'Expert', level: '12+', const: 12.7 },
+  { title: '未プレイ曲', difficulty: 'Expert', level: '12+', const: 12.7 },
+  { title: '更新不可曲', difficulty: 'Expert', level: '12', const: 12.6 },
+  { title: '高定数曲', difficulty: 'Expert', level: '13', const: 13.0 },
+];
+
+/**
+ * テスト用の難易度別スコアページの曲情報を、理論値を指定して作成する
+ * @param {string} title 曲名
+ * @param {string} difficulty 難易度
+ * @param {string} level レベル表記
+ * @param {number|null} score プラチナスコア
+ * @param {number|null} maxScore プラチナスコアの理論値
+ */
+function createLowestMusic(title, difficulty, level, score, maxScore) {
+  return { title, difficulty, level, idx: `idx_${title}`, platinumScore: score, platinumMaxScore: maxScore };
+}
+
+test('レートを更新できる最も低い譜面定数の曲を、プラチナスコアの理論値が大きい順に求める', () => {
+  const result = pickLowestConstMusic(
+    [
+      createLowestMusic('低定数1', 'EXPERT', '12+', 900, 1000), // ☆0
+      createLowestMusic('低定数2', 'EXPERT', '12+', 1900, 2000), // ☆2
+      createLowestMusic('低定数3', 'MASTER', '12+', 2920, 3000), // ☆4（枠内の曲でも対象）
+      createLowestMusic('☆5曲', 'EXPERT', '12+', 4000, 4000), // 既に☆5のため対象外
+      createLowestMusic('未プレイ曲', 'EXPERT', '12+', null, null), // 未プレイのため対象外
+      createLowestMusic('更新不可曲', 'EXPERT', '12', 1000, 5000), // ☆5（0.793）でも下限を超えないため対象外
+      createLowestMusic('高定数曲', 'EXPERT', '13', 1000, 5000), // 譜面定数が高いため対象外
+    ],
+    LOWEST_SCORE_CONST_LIST, RATE_TABLE, 0.8,
+  );
+  assert.strictEqual(result.scoreConst, 12.7);
+  assert.deepStrictEqual(
+    result.musicList.map(({ title, const: scoreConst, constSource, stars, requiredScore, scoreGap }) => (
+      { title, const: scoreConst, constSource, stars, requiredScore, scoreGap })),
+    [
+      { title: '低定数3', const: 12.7, constSource: 'data', stars: 4, requiredScore: 2940, scoreGap: 20 },
+      { title: '低定数2', const: 12.7, constSource: 'data', stars: 2, requiredScore: 1960, scoreGap: 60 },
+      { title: '低定数1', const: 12.7, constSource: 'data', stars: 0, requiredScore: 980, scoreGap: 80 },
+    ],
+  );
+});
+
+test('最も低い譜面定数の曲が全て☆5の場合は、次に低い譜面定数の曲を求める', () => {
+  const result = pickLowestConstMusic(
+    [
+      createLowestMusic('☆5曲', 'EXPERT', '12+', 4000, 4000),
+      createLowestMusic('高定数曲', 'EXPERT', '13', 900, 1000),
+    ],
+    LOWEST_SCORE_CONST_LIST, RATE_TABLE, 0.8,
+  );
+  assert.strictEqual(result.scoreConst, 13.0);
+  assert.deepStrictEqual(result.musicList.map((music) => music.title), ['高定数曲']);
+});
+
+test('譜面定数データに無い曲は、レベル表記から取りうる最も低い譜面定数として求める', () => {
+  const result = pickLowestConstMusic(
+    [
+      createLowestMusic('低定数1', 'EXPERT', '12+', 900, 1000),
+      // 12+ は 12.7〜12.9 のため 12.7 と推測する
+      createLowestMusic('未登録曲', 'EXPERT', '12+', 900, 2000),
+    ],
+    LOWEST_SCORE_CONST_LIST, RATE_TABLE, 0.8,
+  );
+  assert.deepStrictEqual(
+    result.musicList.map(({ title, const: scoreConst, constSource }) => ({ title, const: scoreConst, constSource })),
+    [
+      { title: '未登録曲', const: 12.7, constSource: 'estimated' },
+      { title: '低定数1', const: 12.7, constSource: 'data' },
+    ],
+  );
+});
+
+test('ソロバージョンの曲は元曲として最も低い譜面定数の曲を求める', () => {
+  const result = pickLowestConstMusic(
+    [
+      createLowestMusic('低定数1', 'EXPERT', '12+', 900, 1000),
+      // ソロバージョンで☆5のため、元曲も対象外
+      createLowestMusic('低定数2', 'EXPERT', '12+', 1900, 2000),
+      createLowestMusic('低定数2 -星咲 あかりソロver.-', 'EXPERT', '12+', 2000, 2000),
+    ],
+    LOWEST_SCORE_CONST_LIST, RATE_TABLE, 0.8,
+  );
+  assert.deepStrictEqual(result.musicList.map((music) => music.title), ['低定数1']);
+});
+
+test('最も低い譜面定数の曲は、件数を指定しない場合は10件までに絞る', () => {
+  const scoreList = Array.from({ length: 15 }, (_, i) => createLowestMusic(`未登録曲${i}`, 'EXPERT', '12+', 900, 1000 + i));
+  const result = pickLowestConstMusic(scoreList, LOWEST_SCORE_CONST_LIST, RATE_TABLE, 0.8);
+  assert.strictEqual(result.musicList.length, 10);
+  // 理論値が大きい順
+  assert.strictEqual(result.musicList[0].title, '未登録曲14');
+  assert.strictEqual(pickLowestConstMusic(scoreList, LOWEST_SCORE_CONST_LIST, RATE_TABLE, 0.8, 3).musicList.length, 3);
+});
+
+test('レートを更新できる曲が無い場合は、譜面定数を null とする', () => {
+  assert.deepStrictEqual(
+    pickLowestConstMusic(
+      [createLowestMusic('更新不可曲', 'EXPERT', '12', 1000, 5000), createLowestMusic('☆5曲', 'EXPERT', '12+', 4000, 4000)],
+      LOWEST_SCORE_CONST_LIST, RATE_TABLE, 0.8,
+    ),
+    { scoreConst: null, musicList: [] },
+  );
+});
+
+test('候補曲の下に、レートを更新できる最も低い譜面定数の曲を別の表で表示する', () => {
+  const originalDocument = globalThis.document;
+  globalThis.document = new JSDOM('<!DOCTYPE html><body></body>').window.document;
+  try {
+    const { lowerRate, candidates } = pickCandidates(
+      CANDIDATE_SCORE_LIST, CANDIDATE_RATED_MUSIC, CANDIDATE_SCORE_CONST_LIST, RATE_TABLE,
+    );
+    const lowestConst = pickLowestConstMusic(
+      [createLowestMusic('低定数1', 'EXPERT', '12+', 900, 1000), createLowestMusic('未登録曲', 'EXPERT', '12+', 1900, 2000)],
+      LOWEST_SCORE_CONST_LIST, RATE_TABLE, 0.8,
+    );
+    showCandidates(lowerRate, candidates, [], lowestConst);
+
+    const panel = document.getElementById('ongeki-pscore-picker-result');
+    const tables = panel.querySelectorAll('table');
+    assert.strictEqual(tables.length, 2);
+    const rows = [...tables[1].querySelectorAll('tr')].slice(1)
+      .map((row) => [...row.querySelectorAll('td')].map((cell) => cell.textContent));
+    assert.deepStrictEqual(rows, [
+      ['1', '未登録曲', 'EXPERT', '12+', '12.7?', '☆2 1,900 / 2,000', '+60'],
+      ['2', '低定数1', 'EXPERT', '12+', '12.7', '☆0 900 / 1,000', '+80'],
+    ]);
+    assert.ok(panel.textContent.includes('レート更新可能な最低譜面定数の曲（譜面定数 12.7）'));
+  } finally {
+    globalThis.document = originalDocument;
+  }
+});
+
+test('レートを更新できる曲が無い場合は、候補曲が無くてもその旨を表示する', () => {
+  const originalDocument = globalThis.document;
+  globalThis.document = new JSDOM('<!DOCTYPE html><body></body>').window.document;
+  try {
+    showCandidates(0.8, [], [], { scoreConst: null, musicList: [] });
+    const text = document.getElementById('ongeki-pscore-picker-result').textContent;
+    assert.ok(text.includes('枠の合計値を増やせる曲が見つかりませんでした'));
+    assert.ok(text.includes('☆5にしてレートを更新できる曲が見つかりませんでした'));
+  } finally {
+    globalThis.document = originalDocument;
+  }
 });
 
 test('候補曲の一覧をパネルに表示し、閉じるボタンで消せる', () => {
