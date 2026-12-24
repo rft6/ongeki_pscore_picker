@@ -34830,5 +34830,26 @@
     "difficulty": "Master",
     "level": "15",
     "const": 15.0
+  },
+  {
+    "id": 1241,
+    "title": "Hyper banquet",
+    "difficulty": "Master",
+    "level": "14+",
+    "const": 14.7
+  },
+  {
+    "id": 1242,
+    "title": "WARNING×WARNING×WARNING",
+    "difficulty": "Master",
+    "level": "13",
+    "const": 13.0
+  },
+  {
+    "id": 1241,
+    "title": "Hyper banquet",
+    "difficulty": "Expert",
+    "level": "12+",
+    "const": 12.7
   }
 ]
